@@ -1,7 +1,7 @@
 # Technology Stack
 
 ## Runtime & Language
-- **Backend:** Go 1.24 (toolchain min 1.23)
+- **Backend:** Go 1.26+ (toolchain go1.27.4)
 - **Frontend:** Static HTML/CSS/JS in `web/` (no React build pipeline)
 - **Database:** PostgreSQL 14+ via GORM
 - **Cache/queue:** Redis 6+

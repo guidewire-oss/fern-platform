@@ -192,7 +192,7 @@ func (m *Ci) buildContainer(ctx context.Context, source *dagger.Directory, platf
 	
 	// Base builder stage
 	builder := dag.Container().
-		From("golang:1.26-alpine").
+		From("golang:1.27-alpine").
 		WithMountedDirectory("/src", source).
 		WithWorkdir("/src").
 		WithExec([]string{"apk", "add", "--no-cache", "git", "make"}).
@@ -238,7 +238,7 @@ func (m *Ci) buildContainer(ctx context.Context, source *dagger.Directory, platf
 // Helper function to run tests
 func (m *Ci) runTests(ctx context.Context, source *dagger.Directory) (string, error) {
 	output, err := dag.Container().
-		From("golang:1.26-alpine").
+		From("golang:1.27-alpine").
 		WithMountedDirectory("/src", source).
 		WithWorkdir("/src").
 		WithExec([]string{"apk", "add", "--no-cache", "git", "make", "gcc", "musl-dev", "binutils-gold"}).
@@ -259,7 +259,7 @@ func (m *Ci) runLint(ctx context.Context, source *dagger.Directory) (string, err
 	// Use golang base image and install golangci-lint
 	// This ensures we have the right Go version and modules
 	container := dag.Container().
-		From("golang:1.26-alpine").
+		From("golang:1.27-alpine").
 		WithMountedDirectory("/src", source).
 		WithWorkdir("/src").
 		WithExec([]string{"apk", "add", "--no-cache", "git", "make", "gcc", "musl-dev", "binutils-gold"}).
@@ -267,7 +267,7 @@ func (m *Ci) runLint(ctx context.Context, source *dagger.Directory) (string, err
 		WithEnvVariable("PATH", "/go/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin").
 		WithExec([]string{"go", "mod", "download"}).
 		// Install golangci-lint using go install (more secure than downloading scripts)
-		WithExec([]string{"go", "install", "github.com/golangci/golangci-lint/cmd/golangci-lint@v1.64.5"})
+		WithExec([]string{"go", "install", "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0"})
 	
 	// Run golangci-lint (go install puts it in $GOPATH/bin which is in PATH)
 	_, err := container.
@@ -379,8 +379,8 @@ func (m *Ci) runAcceptanceTests(ctx context.Context, source *dagger.Directory, i
 	} else {
 		// Fallback: build from Dockerfile
 		fmt.Printf("Pre-built image not available, building from Dockerfile...\n")
-		baseImage := dag.Container().
-			Build(source.Directory("ci"), dagger.ContainerBuildOpts{
+		baseImage := source.Directory("ci").
+			DockerBuild(dagger.DirectoryDockerBuildOpts{
 				Dockerfile: "Dockerfile.acceptance-test",
 			})
 		container = baseImage.
@@ -1028,8 +1028,8 @@ func (m *Ci) AcceptanceTestSimple(
 // tampered download can't ship with a matching checksum. Update both
 // together; the digest is listed at https://go.dev/dl/?mode=json&include=all.
 const (
-	goVersion       = "1.26.10"
-	goTarballSHA256 = "ccfe7ae822d2c2f41f4fe7c956199967a4dac22d0ee0d2b2bfdb440aab3b20c5"
+	goVersion       = "1.27.4"
+	goTarballSHA256 = "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840"
 )
 
 // withGo installs the pinned Go toolchain into /usr/local/go, verifying the
