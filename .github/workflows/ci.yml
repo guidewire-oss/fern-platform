@@ -206,27 +206,59 @@ jobs:
     name: Dependency Review
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request'
+    env:
+      # Allow-list of advisories confined to the web-v2 dev/build/test
+      # toolchain (babel, esbuild, vite, ws, lodash, form-data, immutable,
+      # js-yaml — pulled via graphql-codegen / jsdom / vite). None reach the
+      # shipped production bundle (verified: no runtime dependency path), and
+      # several have no in-place patch on the pinned major (e.g. vite's
+      # server.fs.deny fix lands only in 6.x). fail-on-scopes can't filter
+      # these because GitHub's dependency graph carries no dev/runtime scope
+      # for the pnpm lockfile. Runtime deps stay fully enforced at moderate+.
+      # Revisit when the web-v2 toolchain is upgraded.
+      WEB_V2_DEV_GHSAS: GHSA-4x5r-pxfx-6jf8,GHSA-67mh-4wv8-2f99,GHSA-hmw2-7cc7-3qxx,GHSA-wf6x-7x77-mvgw,GHSA-h67p-54hq-rp68,GHSA-r5fr-rjxr-66jc,GHSA-f23m-r3pf-42rh,GHSA-4w7w-66w2-5vf9,GHSA-v6wh-96g9-6wx3,GHSA-fx2h-pf6j-xcff,GHSA-96hv-2xvq-fx4p,GHSA-v56q-mh7h-f735,GHSA-xvcm-6775-5m9r
+      # Advisories waived for ci/go.mod only (the Dagger CI module, which
+      # never ships). allow-ghsas can't be scoped to one manifest, so these
+      # are applied in the "Enforce vulnerability policy" step instead: the
+      # same advisory in any other manifest still fails the check.
+      #
+      # GHSA-q7gw-24fr-5p69 (otel-go attribute length limit bypass) is fixed
+      # in otel 1.47.0, but Dagger v0.21.12's Go SDK pins otel/log to v0.16.0
+      # via replace, which can't build against otel >= 1.47, and `dagger
+      # develop` restores the pin. Drop it when we upgrade to the next Dagger
+      # release.
+      CI_MODULE_GHSAS: GHSA-q7gw-24fr-5p69
     steps:
     - uses: actions/checkout@v5
+    # Licenses and denied packages, enforced by the action itself.
     - uses: actions/dependency-review-action@v4.7.1
       with:
-        fail-on-severity: moderate
-        # Allow-list of advisories confined to the web-v2 dev/build/test
-        # toolchain (babel, esbuild, vite, ws, lodash, form-data, immutable,
-        # js-yaml — pulled via graphql-codegen / jsdom / vite). None reach the
-        # shipped production bundle (verified: no runtime dependency path), and
-        # several have no in-place patch on the pinned major (e.g. vite's
-        # server.fs.deny fix lands only in 6.x). fail-on-scopes can't filter
-        # these because GitHub's dependency graph carries no dev/runtime scope
-        # for the pnpm lockfile. Runtime deps stay fully enforced at moderate+.
-        # Revisit when the web-v2 toolchain is upgraded.
-        #
-        # GHSA-q7gw-24fr-5p69 (otel-go attribute length limit bypass, fixed in
-        # otel 1.47.0) is in ci/go.mod only: the Dagger CI module, which never
-        # ships. Dagger v0.21.12's Go SDK pins otel/log to v0.16.0 via replace,
-        # which can't build against otel >= 1.47, and `dagger develop` restores
-        # the pin. Drop this entry when we upgrade to the next Dagger release.
-        allow-ghsas: GHSA-4x5r-pxfx-6jf8,GHSA-67mh-4wv8-2f99,GHSA-hmw2-7cc7-3qxx,GHSA-wf6x-7x77-mvgw,GHSA-h67p-54hq-rp68,GHSA-r5fr-rjxr-66jc,GHSA-f23m-r3pf-42rh,GHSA-4w7w-66w2-5vf9,GHSA-v6wh-96g9-6wx3,GHSA-fx2h-pf6j-xcff,GHSA-96hv-2xvq-fx4p,GHSA-v56q-mh7h-f735,GHSA-xvcm-6775-5m9r,GHSA-q7gw-24fr-5p69
+        vulnerability-check: false
+    # Vulnerabilities are collected here (warn-only: this step never fails)
+    # and enforced by the next step, so the ci/go.mod waivers stay scoped.
+    - id: vulns
+      uses: actions/dependency-review-action@v4.7.1
+      with:
+        license-check: false
+        warn-only: true
+        allow-ghsas: ${{ env.WEB_V2_DEV_GHSAS }}
+    - name: Enforce vulnerability policy (moderate and above)
+      env:
+        VULNERABLE_CHANGES: ${{ steps.vulns.outputs.vulnerable-changes }}
+      run: |
+        failing=$(jq -r --arg waived "$CI_MODULE_GHSAS" '
+          ($waived | split(",")) as $w
+          | .[] | . as $c | .vulnerabilities[]
+          | select(.severity == "moderate" or .severity == "high" or .severity == "critical")
+          | select(($c.manifest == "ci/go.mod" and (.advisory_ghsa_id as $id | $w | index($id) != null)) | not)
+          | "\($c.manifest) » \($c.name)@\($c.version) – \(.advisory_ghsa_id) (\(.severity))"
+        ' <<<"${VULNERABLE_CHANGES:-[]}")
+        if [ -n "$failing" ]; then
+          echo "::error::Dependency review detected vulnerable packages."
+          echo "$failing"
+          exit 1
+        fi
+        echo "No moderate-or-higher vulnerabilities outside the ci/go.mod waivers."
 
   build:
     name: Build Images
