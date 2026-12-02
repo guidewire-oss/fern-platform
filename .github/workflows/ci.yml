@@ -222,12 +222,16 @@ jobs:
       # are applied in the "Enforce vulnerability policy" step instead: the
       # same advisory in any other manifest still fails the check.
       #
-      # GHSA-q7gw-24fr-5p69 (otel-go attribute length limit bypass) is fixed
-      # in otel 1.47.0, but Dagger v0.21.12's Go SDK pins otel/log to v0.16.0
-      # via replace, which can't build against otel >= 1.47, and `dagger
-      # develop` restores the pin. Drop it when we upgrade to the next Dagger
-      # release.
-      CI_MODULE_GHSAS: GHSA-q7gw-24fr-5p69
+      # All of these come from Dagger v0.21.12's Go SDK, which pins otel/log,
+      # sdk/log and the otlplog exporters to v0.16.0 via replace. The pins
+      # can't build against the fixed versions (otel >= 1.47, where the log
+      # API moved into core), and `dagger develop` restores them. Drop them
+      # when we upgrade to the next Dagger release.
+      #   GHSA-q7gw-24fr-5p69  otel sdk/trace/sdk-log, fixed in 1.47.0
+      #   GHSA-w34q-cm8f-9c5x  otlploggrpc, fixed in 0.21.0
+      #   GHSA-w8rr-5gcm-pp58  otlploghttp, fixed in 0.19.0
+      #   GHSA-hjf4-fphr-2h65  sdk/log, fixed in 0.21.0
+      CI_MODULE_GHSAS: GHSA-q7gw-24fr-5p69,GHSA-w34q-cm8f-9c5x,GHSA-w8rr-5gcm-pp58,GHSA-hjf4-fphr-2h65
     steps:
     - uses: actions/checkout@v5
     # License checks remain enabled in the action.
