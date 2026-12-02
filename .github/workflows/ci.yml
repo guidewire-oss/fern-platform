@@ -230,7 +230,7 @@ jobs:
       CI_MODULE_GHSAS: GHSA-q7gw-24fr-5p69
     steps:
     - uses: actions/checkout@v5
-    # Licenses and denied packages, enforced by the action itself.
+    # License checks remain enabled in the action.
     - uses: actions/dependency-review-action@v4.7.1
       with:
         vulnerability-check: false
