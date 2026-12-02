@@ -10,7 +10,7 @@ This guide walks you through setting up Fern Platform locally using k3d for deve
   - `kubectl` - Kubernetes CLI
   - `helm` - Package manager for Kubernetes
   - `vela` - KubeVela CLI for application deployment
-- Go 1.23+ (if building from source)
+- Go 1.26+ (if building from source)
 
 ### Installing Prerequisites (macOS)
 ```bash
