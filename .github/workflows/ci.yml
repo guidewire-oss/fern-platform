@@ -235,13 +235,13 @@ jobs:
     steps:
     - uses: actions/checkout@v5
     # License checks remain enabled in the action.
-    - uses: actions/dependency-review-action@v4.7.1
+    - uses: actions/dependency-review-action@da24556b548a50705dd671f47852072ea4c105d9 # v4.7.1
       with:
         vulnerability-check: false
     # Vulnerabilities are collected here (warn-only: this step never fails)
     # and enforced by the next step, so the ci/go.mod waivers stay scoped.
     - id: vulns
-      uses: actions/dependency-review-action@v4.7.1
+      uses: actions/dependency-review-action@da24556b548a50705dd671f47852072ea4c105d9 # v4.7.1
       with:
         license-check: false
         warn-only: true
