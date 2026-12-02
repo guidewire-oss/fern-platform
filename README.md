@@ -42,7 +42,7 @@ Choose based on your installation method:
 - Docker with buildx
 - [k3d](https://k3d.io/stable/#installation) (lightweight Kubernetes)
 - kubectl
-- Go 1.21+ (used by Makefile for architecture detection)
+- Go 1.26+ (used by Makefile for architecture detection)
 - Make
 - 8GB RAM minimum
 

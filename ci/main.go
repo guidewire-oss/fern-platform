@@ -302,6 +302,10 @@ func (m *Ci) runSecurityScan(ctx context.Context, source *dagger.Directory) (str
 			"--no-progress",
 			"--format", "table",
 			"--severity", "HIGH,CRITICAL",
+		}, dagger.ContainerWithExecOpts{
+			// Dagger no longer prepends the entrypoint to exec args by default
+			// (engineVersion >= v0.13), so ask for it explicitly.
+			UseEntrypoint: true,
 		}).
 		Stdout(ctx)
 	
