@@ -1,83 +1,82 @@
+version: "2"
 linters:
   enable:
-    - gofmt
-    - goimports
-    - gosimple
-    - govet
-    - ineffassign
     - misspell
-    - staticcheck
-    - typecheck
-    - unused
   disable:
-    - errcheck  # Disable errcheck for now due to many legacy issues
+    - errcheck
     - gocritic
     - gosec
     - lll
     - unparam
-
-linters-settings:
-  misspell:
-    # "capitola" is the project/pod name (see cmd/seed seed data), not a
-    # misspelling of "capital". Keep it out of misspell's dictionary.
-    ignore-words:
-      - capitola
-
-issues:
-  exclude-rules:
-    # Skip generated files
-    - path: ".*\\.gen\\.go"
-      linters:
-        - typecheck
-        - unused
-    - path: "internal/reporter/graphql/generated/"
-      linters:
-        - typecheck
-        - unused
-        - staticcheck
-    # Skip GraphQL generated code issues
-    - path: "internal/reporter/graphql/generated/generated.go"
-      linters:
-        - typecheck
-    # Skip JWT undefined issues (false positive)
-    - path: "pkg/middleware/auth.go"
-      text: "undefined: jwt"
-      linters:
-        - typecheck
-    # Skip unused helper functions in GraphQL resolvers
-    - path: "internal/reporter/graphql/.*"
-      linters:
-        - unused
-    # Skip staticcheck for known pre-existing issues
-    - linters:
-        - staticcheck
-      text: "SA1019.*deprecated"
-    - linters:
-        - staticcheck
-      text: "SA1029.*should not use built-in type string as key"
-    - linters:
-        - staticcheck
-      text: "SA9003.*empty branch"
-    # Skip gofmt for known pre-existing formatting issues
-    - path: "internal/domains/analytics/.*"
-      linters:
-        - gofmt
-  exclude:
-    - "undefined: jwt"
-    - "ec.Recover undefined"
-    - "ec.Variables undefined"
-    - "missing return"
-    - "func.*is unused"
-    - "File is not properly formatted"
-
-run:
-  timeout: 5m
-  skip-dirs:
-    - vendor
-    - internal/domains/tags/mocks
-  issues:
-    exclude-dirs:
+  settings:
+    staticcheck:
+      # v2 folds stylecheck (ST) and quickfix (QF) into staticcheck. Keep
+      # the v1 rule set: staticcheck (SA) + gosimple (S1).
+      checks:
+        - SA*
+        - S1*
+    misspell:
+      ignore-rules:
+        - capitola
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
+    rules:
+      - linters:
+          - unused
+        path: .*\.gen\.go
+      - linters:
+          - staticcheck
+          - unused
+        path: internal/reporter/graphql/generated/
+      - linters:
+          - unused
+        path: internal/reporter/graphql/.*
+      - linters:
+          - staticcheck
+        text: SA1019.*deprecated
+      - linters:
+          - staticcheck
+        text: SA1029.*should not use built-in type string as key
+      - linters:
+          - staticcheck
+        text: SA9003.*empty branch
+      - path: (.+)\.go$
+        text: 'undefined: jwt'
+      - path: (.+)\.go$
+        text: ec.Recover undefined
+      - path: (.+)\.go$
+        text: ec.Variables undefined
+      - path: (.+)\.go$
+        text: missing return
+      - path: (.+)\.go$
+        text: func.*is unused
+      - path: (.+)\.go$
+        text: File is not properly formatted
+    paths:
+      - .*\.gen\.go
+      - internal/reporter/graphql/generated/generated.go
       - vendor
-    exclude-files:
-      - ".*\\.gen\\.go"
-      - "internal/reporter/graphql/generated/generated.go"
+      - internal/domains/tags/mocks
+      - third_party$
+      - builtin$
+      - examples$
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  exclusions:
+    generated: lax
+    paths:
+      - .*\.gen\.go
+      - internal/reporter/graphql/generated/generated.go
+      - vendor
+      - internal/domains/tags/mocks
+      - third_party$
+      - builtin$
+      - examples$
+      - internal/domains/analytics/.*
