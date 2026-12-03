@@ -200,7 +200,7 @@ build-and-load-image: ## Build Docker image directly and load into k3d cluster
 	@echo "📦 Building multi-stage Docker image..."
 	@# Create a temporary Dockerfile that mirrors what Dagger does
 	@echo '# Builder stage' > Dockerfile.fern-platform
-	@echo 'FROM golang:1.26-alpine AS builder' >> Dockerfile.fern-platform
+	@echo 'FROM golang:1.27-alpine AS builder' >> Dockerfile.fern-platform
 	@echo 'WORKDIR /src' >> Dockerfile.fern-platform
 	@echo 'RUN apk add --no-cache git make' >> Dockerfile.fern-platform
 	@echo 'COPY go.mod go.sum ./' >> Dockerfile.fern-platform

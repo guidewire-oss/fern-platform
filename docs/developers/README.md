@@ -9,7 +9,7 @@ Before you begin, ensure you have:
 - Docker Desktop running
 - k3d, kubectl, helm, and vela CLI installed
 - /etc/hosts configured with required entries
-- Go 1.23+ (for local development)
+- Go 1.26+ (for local development)
 
 ### Quick Links
 - **[Quick Start Guide](quick-start.md)** - Get Fern Platform running in 15 minutes
