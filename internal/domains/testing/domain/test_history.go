@@ -18,7 +18,7 @@ type SpecHistoryQuery struct {
 	SpecName  string
 	Branch    string     // optional: only runs on this branch
 	Since     *time.Time // optional: only runs that started at or after this time
-	Limit     int        // maximum rows to return; the repository applies it as given
+	Limit     int        // maximum rows to return; the repository treats 0 or less as no limit (the service always sets a positive value)
 }
 
 // Validate checks that the query names a project and identifies a test.

@@ -71,7 +71,7 @@ type HistoryRun struct {
 	Branch     string    `json:"branch,omitempty"`
 	Commit     string    `json:"commit,omitempty"`
 	Tags       []string  `json:"tags,omitempty"`
-	Attempt    int       `json:"attempt,omitempty"` // retry count recorded for the run, when above zero
+	Retries    int       `json:"retries,omitempty"` // retry count recorded for the run, when above zero
 	Error      string    `json:"error,omitempty"`
 	StackTrace string    `json:"stack_trace,omitempty"`
 	// Truncated is true when Error or StackTrace was cut to the configured length.
@@ -152,9 +152,31 @@ func (s *TestHistoryService) GetHistory(ctx context.Context, query domain.SpecHi
 	if len(entries) > 0 {
 		history.TestName = entries[0].SpecName
 	} else {
-		history.TestName = query.SpecName
+		history.TestName = s.resolveTestName(ctx, query)
 	}
 	return history, nil
+}
+
+// resolveTestName finds the test name when the filtered query matched no
+// runs. A query by suite and spec name already carries it. A query by spec
+// ID does not, so look the test up again without the Branch and Since
+// filters, asking for a single row.
+func (s *TestHistoryService) resolveTestName(ctx context.Context, query domain.SpecHistoryQuery) string {
+	if query.SpecName != "" || query.SpecID == 0 {
+		return query.SpecName
+	}
+	if query.Branch == "" && query.Since == nil {
+		return ""
+	}
+	probe := query
+	probe.Branch = ""
+	probe.Since = nil
+	probe.Limit = 1
+	entries, err := s.reader.FindSpecHistory(ctx, probe)
+	if err != nil || len(entries) == 0 {
+		return ""
+	}
+	return entries[0].SpecName
 }
 
 func (s *TestHistoryService) toRun(e domain.SpecHistoryEntry) HistoryRun {
@@ -170,7 +192,7 @@ func (s *TestHistoryService) toRun(e domain.SpecHistoryEntry) HistoryRun {
 		Branch:     e.Branch,
 		Commit:     e.Commit,
 		Tags:       e.Tags,
-		Attempt:    e.RetryCount,
+		Retries:    e.RetryCount,
 		Error:      msg,
 		StackTrace: stack,
 		Truncated:  msgCut || stackCut,
@@ -183,11 +205,16 @@ func truncateText(s string, max int) (string, bool) {
 	if max <= 0 {
 		return s, false
 	}
-	runes := []rune(s)
-	if len(runes) <= max {
-		return s, false
+	// Walk the string once and stop at the byte offset of rune number max,
+	// so no copy of the whole text is made.
+	n := 0
+	for i := range s {
+		if n == max {
+			return s[:i], true
+		}
+		n++
 	}
-	return string(runes[:max]), true
+	return s, false
 }
 
 const (

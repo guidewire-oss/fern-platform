@@ -3,6 +3,8 @@ package application_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -38,7 +40,10 @@ var historyBase = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 func flakyFixture(sequence string, errs map[int]string) []domain.SpecHistoryEntry {
 	entries := make([]domain.SpecHistoryEntry, len(sequence))
 	for i, c := range sequence {
-		status := map[rune]string{'p': "passed", 'f': "failed", 's': "skipped"}[c]
+		status, ok := map[rune]string{'p': "passed", 'f': "failed", 's': "skipped"}[c]
+		if !ok {
+			panic(fmt.Sprintf("flakyFixture: unknown status character %q (use p, f or s)", c))
+		}
 		entries[len(sequence)-1-i] = domain.SpecHistoryEntry{
 			SpecRunID:    uint(i + 1),
 			SuiteName:    "checkout",
@@ -263,5 +268,160 @@ func TestNormalizeErrorSignature_SameCauseGroupsTogether(t *testing.T) {
 	b := application.NormalizeErrorSignature("connect to 10.0.0.9:5432 failed after 5 retries")
 	if a != b {
 		t.Fatalf("signatures differ: %q vs %q", a, b)
+	}
+}
+
+func TestGetHistory_LimitBoundaries(t *testing.T) {
+	cases := []struct {
+		name       string
+		rows       int
+		limit      int
+		wantRuns   int
+		wantMore   bool
+		wantReader int
+	}{
+		{"exactly limit rows has no more", 5, 5, 5, false, 6},
+		{"one over limit has more", 6, 5, 5, true, 6},
+		{"zero limit uses default", 3, 0, 3, false, application.DefaultHistoryLimit + 1},
+		{"negative limit uses default", 3, -4, 3, false, application.DefaultHistoryLimit + 1},
+		{"exactly max limit has no more", application.MaxHistoryLimit, application.MaxHistoryLimit, application.MaxHistoryLimit, false, application.MaxHistoryLimit + 1},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			reader := &stubHistoryReader{entries: flakyFixture(strings.Repeat("p", c.rows), nil)}
+			svc := application.NewTestHistoryService(reader, application.TestHistoryOptions{})
+			h, err := svc.GetHistory(context.Background(), domain.SpecHistoryQuery{ProjectID: "p1", SpecID: 1, Limit: c.limit})
+			if err != nil {
+				t.Fatalf("GetHistory: %v", err)
+			}
+			if len(h.Runs) != c.wantRuns || h.HasMore != c.wantMore {
+				t.Fatalf("runs=%d hasMore=%v, want runs=%d hasMore=%v", len(h.Runs), h.HasMore, c.wantRuns, c.wantMore)
+			}
+			if reader.got.Limit != c.wantReader {
+				t.Fatalf("reader limit = %d, want %d", reader.got.Limit, c.wantReader)
+			}
+		})
+	}
+}
+
+func TestGetHistory_ErrorSignaturesSortByCountThenSignature(t *testing.T) {
+	// oldest -> newest: two "zeta", two "alpha", one "mid" (counts 2, 2, 1).
+	reader := &stubHistoryReader{entries: flakyFixture("fffff", map[int]string{
+		0: "zeta broke",
+		1: "alpha broke",
+		2: "mid broke",
+		3: "zeta broke",
+		4: "alpha broke",
+	})}
+	svc := application.NewTestHistoryService(reader, application.TestHistoryOptions{})
+	h, err := svc.GetHistory(context.Background(), domain.SpecHistoryQuery{ProjectID: "p1", SpecID: 1})
+	if err != nil {
+		t.Fatalf("GetHistory: %v", err)
+	}
+	sigs := h.Summary.ErrorSignatures
+	got := make([]string, len(sigs))
+	for i, s := range sigs {
+		got[i] = fmt.Sprintf("%s=%d", s.Signature, s.Count)
+	}
+	want := []string{"alpha broke=2", "zeta broke=2", "mid broke=1"}
+	if !sort.StringsAreSorted(got[:2]) || strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("signatures = %v, want %v", got, want)
+	}
+}
+
+func TestGetHistory_OutcomeAliases(t *testing.T) {
+	cases := []struct {
+		status  string
+		outcome string
+	}{
+		{"passed", "passed"}, {"PASS", "passed"}, {" success ", "passed"}, {"succeeded", "passed"},
+		{"failed", "failed"}, {"fail", "failed"}, {"failure", "failed"}, {"error", "failed"},
+		{"errored", "failed"}, {"timedOut", "failed"}, {"timed_out", "failed"},
+		{"skipped", "skipped"}, {"skip", "skipped"}, {"pending", "skipped"}, {"Ignored", "skipped"},
+		{"Flaky", "flaky"}, {"", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.status, func(t *testing.T) {
+			entries := flakyFixture("p", nil)
+			entries[0].Status = c.status
+			svc := application.NewTestHistoryService(&stubHistoryReader{entries: entries}, application.TestHistoryOptions{})
+			h, err := svc.GetHistory(context.Background(), domain.SpecHistoryQuery{ProjectID: "p1", SpecID: 1})
+			if err != nil {
+				t.Fatalf("GetHistory: %v", err)
+			}
+			if h.Runs[0].Outcome != c.outcome {
+				t.Fatalf("outcome(%q) = %q, want %q", c.status, h.Runs[0].Outcome, c.outcome)
+			}
+			wantOther := 0
+			if c.outcome != "passed" && c.outcome != "failed" && c.outcome != "skipped" {
+				wantOther = 1
+			}
+			if h.Summary.Other != wantOther {
+				t.Fatalf("Other = %d, want %d", h.Summary.Other, wantOther)
+			}
+		})
+	}
+}
+
+func TestFlakyFixture_PanicsOnUnknownCharacter(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Fatalf("expected a panic for an unknown status character")
+		}
+	}()
+	flakyFixture("px", nil)
+}
+
+// nameOnlyWhenUnfiltered returns a run only when no Branch or Since filter
+// is set, like a real repository whose filters match nothing.
+type nameOnlyWhenUnfiltered struct {
+	entry domain.SpecHistoryEntry
+	calls []domain.SpecHistoryQuery
+}
+
+func (r *nameOnlyWhenUnfiltered) FindSpecHistory(_ context.Context, q domain.SpecHistoryQuery) ([]domain.SpecHistoryEntry, error) {
+	r.calls = append(r.calls, q)
+	if q.Branch != "" || q.Since != nil {
+		return nil, nil
+	}
+	return []domain.SpecHistoryEntry{r.entry}, nil
+}
+
+func TestGetHistory_SpecIDWithFiltersMatchingNothingKeepsTestName(t *testing.T) {
+	reader := &nameOnlyWhenUnfiltered{entry: flakyFixture("p", nil)[0]}
+	svc := application.NewTestHistoryService(reader, application.TestHistoryOptions{})
+	since := historyBase.Add(48 * time.Hour)
+
+	for name, q := range map[string]domain.SpecHistoryQuery{
+		"branch": {ProjectID: "p1", SpecID: 1, Branch: "nope"},
+		"since":  {ProjectID: "p1", SpecID: 1, Since: &since},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, err := svc.GetHistory(context.Background(), q)
+			if err != nil {
+				t.Fatalf("GetHistory: %v", err)
+			}
+			if len(h.Runs) != 0 || h.Summary.Total != 0 {
+				t.Fatalf("history = %+v, want no runs", h)
+			}
+			if h.TestName != "pays with a saved card" {
+				t.Fatalf("test name = %q, want the resolved spec name", h.TestName)
+			}
+		})
+	}
+}
+
+func TestTruncate_MultiByteBoundaryViaGetHistory(t *testing.T) {
+	entries := flakyFixture("f", nil)
+	entries[0].ErrorMessage = "日本語テキスト" // 7 runes, 21 bytes
+	svc := application.NewTestHistoryService(&stubHistoryReader{entries: entries}, application.TestHistoryOptions{MaxErrorChars: 7})
+	h, _ := svc.GetHistory(context.Background(), domain.SpecHistoryQuery{ProjectID: "p1", SpecID: 1})
+	if h.Runs[0].Truncated || h.Runs[0].Error != "日本語テキスト" {
+		t.Fatalf("exact-length text must not be cut: %+v", h.Runs[0])
+	}
+	svc = application.NewTestHistoryService(&stubHistoryReader{entries: entries}, application.TestHistoryOptions{MaxErrorChars: 3})
+	h, _ = svc.GetHistory(context.Background(), domain.SpecHistoryQuery{ProjectID: "p1", SpecID: 1})
+	if !h.Runs[0].Truncated || h.Runs[0].Error != "日本語" {
+		t.Fatalf("cut = %+v", h.Runs[0])
 	}
 }
