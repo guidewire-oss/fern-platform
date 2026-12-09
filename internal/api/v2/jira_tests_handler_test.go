@@ -16,14 +16,15 @@ import (
 )
 
 type fakeJiraLookup struct {
-	count  int
-	err    error
-	gotKey string // empty until called
-	gotRun string
+	count      int
+	err        error
+	gotKey     string // empty until called
+	gotRun     string
+	gotProject string
 }
 
-func (f *fakeJiraLookup) CountJiraTaggedTestsInRun(_ context.Context, _, runID, issueKey string) (int, error) {
-	f.gotKey, f.gotRun = issueKey, runID
+func (f *fakeJiraLookup) CountJiraTaggedTestsInRun(_ context.Context, projectID, runID, issueKey string) (int, error) {
+	f.gotKey, f.gotRun, f.gotProject = issueKey, runID, projectID
 	return f.count, f.err
 }
 
@@ -52,7 +53,10 @@ func TestJiraTestsHandler(t *testing.T) {
 		{"nil scope", "any", "GWCP-1", &fakeJiraLookup{}, nil, http.StatusOK, true},
 		{"invalid key", "p1", "not-a-key", &fakeJiraLookup{}, p1, http.StatusBadRequest, false},
 		{"foreign project", "other", "GWCP-1", &fakeJiraLookup{count: 3}, p1, http.StatusForbidden, false},
+		// Access is decided before the key is looked at: no project access is 403 even for a bad key.
+		{"foreign project with invalid key", "other", "not-a-key", &fakeJiraLookup{}, p1, http.StatusForbidden, false},
 		{"scope error", "p1", "GWCP-1", &fakeJiraLookup{}, fakeScope{err: errors.New("boom")}, http.StatusInternalServerError, false},
+		{"scope error with invalid key", "p1", "not-a-key", &fakeJiraLookup{}, fakeScope{err: errors.New("boom")}, http.StatusInternalServerError, false},
 		{"repo error", "p1", "GWCP-1", &fakeJiraLookup{err: errors.New("db down")}, p1, http.StatusInternalServerError, true},
 	}
 	gin.SetMode(gin.TestMode)
@@ -72,6 +76,9 @@ func TestJiraTestsHandler(t *testing.T) {
 			}
 			if tc.wantCode != http.StatusOK {
 				return
+			}
+			if tc.repo.gotProject != tc.pid {
+				t.Errorf("projectID passed = %q, want %q", tc.repo.gotProject, tc.pid)
 			}
 			if tc.repo.gotRun != "run-9" {
 				t.Errorf("runID passed = %q, want run-9", tc.repo.gotRun)

@@ -44,14 +44,11 @@ type jiraTestsResponse struct {
 	TestCount int    `json:"testCount"`
 }
 
-// authorize validates the issue key and project access, writing the error
-// response itself. It returns the upper-cased key and false on rejection.
+// authorize checks project access and then validates the issue key, writing the
+// error response itself. Access comes first so a caller without access to the
+// project gets 403 whatever the key looks like. It returns the upper-cased key
+// and false on rejection.
 func (h *JiraTestsHandler) authorize(c *gin.Context, projectID string) (string, bool) {
-	key := strings.ToUpper(c.Param("issueKey"))
-	if !integrations.JiraKeyPattern.MatchString(key) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid jira issue key"})
-		return "", false
-	}
 	if h.scope != nil {
 		allowed, unrestricted, err := h.scope.AccessibleProjects(c)
 		if err != nil {
@@ -62,6 +59,11 @@ func (h *JiraTestsHandler) authorize(c *gin.Context, projectID string) (string, 
 			c.JSON(http.StatusForbidden, gin.H{"error": "no access to project"})
 			return "", false
 		}
+	}
+	key := strings.ToUpper(c.Param("issueKey"))
+	if !integrations.JiraKeyPattern.MatchString(key) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid jira issue key"})
+		return "", false
 	}
 	return key, true
 }

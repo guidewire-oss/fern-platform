@@ -320,7 +320,8 @@ func (r *GormTagRepository) GetSpecRunsByJiraTag(ctx context.Context, projectID,
 
 // CountJiraTaggedTestsInRun counts the spec runs in the test run (matched by its client-supplied
 // run_id) that carry the JIRA tag. A tag on the test run itself covers every spec in it. Each
-// spec is counted once even when tagged at both levels.
+// spec is counted once even when tagged at both levels. Soft-deleted tags do not count: deleting
+// a tag leaves its spec_run_tags rows in place.
 func (r *GormTagRepository) CountJiraTaggedTestsInRun(ctx context.Context, projectID, runID, issueKey string) (int, error) {
 	var count int
 	err := r.db.WithContext(ctx).Raw(`
@@ -331,10 +332,12 @@ func (r *GormTagRepository) CountJiraTaggedTestsInRun(ctx context.Context, proje
 		WHERE  tr.project_id = ? AND tr.run_id = ? AND tr.deleted_at IS NULL
 		  AND (EXISTS (
 		           SELECT 1 FROM spec_run_tags srt JOIN tags t ON t.id = srt.tag_id
-		           WHERE  srt.spec_run_id = sr.id AND t.category = 'jira' AND UPPER(t.value) = UPPER(?))
+		           WHERE  srt.spec_run_id = sr.id AND t.deleted_at IS NULL
+		             AND  t.category = 'jira' AND UPPER(t.value) = UPPER(?))
 		    OR EXISTS (
 		           SELECT 1 FROM test_run_tags trt JOIN tags t ON t.id = trt.tag_id
-		           WHERE  trt.test_run_id = tr.id AND t.category = 'jira' AND UPPER(t.value) = UPPER(?)))
+		           WHERE  trt.test_run_id = tr.id AND t.deleted_at IS NULL
+		             AND  t.category = 'jira' AND UPPER(t.value) = UPPER(?)))
 	`, projectID, runID, issueKey, issueKey).Scan(&count).Error
 	if err != nil {
 		return 0, fmt.Errorf("failed to count jira-tagged tests in run: %w", err)

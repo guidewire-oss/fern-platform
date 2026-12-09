@@ -427,5 +427,22 @@ var _ = Describe("GormTagRepository/GetJiraTagCoverageByProject", Label("integra
 			Expect(db.Delete(tr).Error).NotTo(HaveOccurred())
 			Expect(count("proj-a", "run-1")).To(Equal(0))
 		})
+
+		// Deleting a tag soft-deletes the tags row but leaves its spec_run_tags rows behind,
+		// so the tag must be filtered out by deleted_at at both tagging levels.
+		It("ignores a soft-deleted tag at both the spec level and the run level", func() {
+			_, su := newRun("proj-a", "run-spec")
+			addSpec(su, true)
+			tr, su2 := newRun("proj-a", "run-level")
+			Expect(db.Create(&database.TestRunTag{TestRunID: tr.ID, TagID: jiraTag.ID}).Error).NotTo(HaveOccurred())
+			addSpec(su2, false)
+			Expect(count("proj-a", "run-spec")).To(Equal(1))
+			Expect(count("proj-a", "run-level")).To(Equal(1))
+
+			Expect(db.Delete(jiraTag).Error).NotTo(HaveOccurred()) // soft delete
+
+			Expect(count("proj-a", "run-spec")).To(Equal(0))
+			Expect(count("proj-a", "run-level")).To(Equal(0))
+		})
 	})
 })
