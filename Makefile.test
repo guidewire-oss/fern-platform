@@ -8,7 +8,7 @@ test: test-unit ## Run unit tests (default)
 
 test-unit: ## Run unit tests (excluding e2e tests) 
 	@echo "🧪 Running unit tests..."
-	go run github.com/onsi/ginkgo/v2/ginkgo -v -race --cover --coverprofile=coverage.out --label-filter="!e2e" ./...
+	go run github.com/onsi/ginkgo/v2/ginkgo -v -race --cover --coverprofile=coverage.out --label-filter="!e2e" ./cmd/... ./internal/... ./pkg/... ./tests/...
 	@echo "✅ Unit tests completed"
 
 test-acceptance: ## Run acceptance tests (e2e labeled tests)
