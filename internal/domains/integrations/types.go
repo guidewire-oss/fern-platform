@@ -153,6 +153,8 @@ type CoverageJiraClient interface {
 type CoverageTagRepository interface {
 	GetJiraTagCoverageByProject(ctx context.Context, projectID string) (map[string]tagsdomain.CoverageCount, error)
 	GetSpecRunsByJiraTag(ctx context.Context, projectID, issueKey string) ([]tagsdomain.CoveredSpecRun, error)
+	// CountJiraTaggedTestsInRun returns tagsdomain.ErrTestRunNotFound when the project has no
+	// live test run with that run_id.
 	CountJiraTaggedTestsInRun(ctx context.Context, projectID, runID, issueKey string) (int, error)
 }
 

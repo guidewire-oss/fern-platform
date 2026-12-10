@@ -155,6 +155,7 @@ func (s *CoverageService) GetSpecRunsByJiraTag(ctx context.Context, projectID, i
 }
 
 // CountJiraTaggedTestsInRun counts the tests in the given test run that carry the JIRA tag.
+// It returns tagsdomain.ErrTestRunNotFound when the project has no such run.
 func (s *CoverageService) CountJiraTaggedTestsInRun(ctx context.Context, projectID, runID, issueKey string) (int, error) {
 	return s.tagRepo.CountJiraTaggedTestsInRun(ctx, projectID, runID, issueKey)
 }

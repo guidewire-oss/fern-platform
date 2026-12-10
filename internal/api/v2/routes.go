@@ -63,7 +63,7 @@ func MountV2(opts MountOptions) {
 		NewSavedViewHandler(opts.SavedViewRepo, opts.UserID).Register(authedGroup)
 	}
 	if opts.JiraTests != nil {
-		NewJiraTestsHandler(opts.JiraTests).WithScope(opts.Scope).Register(authedGroup)
+		NewRequirementTestsHandler(opts.JiraTests).WithScope(opts.Scope).Register(authedGroup)
 	}
 }
 

@@ -24,7 +24,9 @@ servers:
 
 tags:
   - name: test-runs
-    description: Filtered, paginated, faceted access to test runs.
+    description: |
+      Filtered, paginated, faceted access to test runs, and lookups
+      within a single run.
   - name: saved-views
     description: User-scoped filter presets.
   - name: telemetry
@@ -113,6 +115,84 @@ paths:
           description: |
             Malformed query. Examples: non-integer `first`, invalid
             timestamp, inverted date or duration range.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /projects/{projectId}/test-runs/{runId}/requirements/{key}/tests:
+    get:
+      tags: [test-runs]
+      summary: Count the tests in one test run that cover a requirement.
+      description: |
+        Answers "does run `runId` of project `projectId` contain tests
+        for requirement `key`, and how many?".
+
+        Requirements currently come from JIRA, so `key` is a JIRA issue
+        key and a test covers it by carrying the `jira:<KEY>` tag. A
+        test counts when it carries the tag itself or when its run
+        does; each test is counted once. Deleted tests and deleted tags
+        do not count.
+
+        `runId` is the run's client-supplied identifier: the `run_id`
+        string of a test run, as reported at ingest. It is not the
+        numeric `id` that `GET /test-runs` returns alongside it.
+
+        A `200` always describes a run that exists. A run with nothing
+        tagged returns `hasTests: false` and `testCount: 0`; a run the
+        project does not have returns `404`. Project access is checked
+        first, so `403` takes precedence over `400` and `404`.
+      operationId: getTestRunRequirementTests
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          description: Project id (the `project_id` of a test run). Must not contain `/`.
+          schema: { type: string }
+        - name: runId
+          in: path
+          required: true
+          description: |
+            The run's client-supplied `run_id` (a string), not its
+            numeric `id`. Must not contain `/`.
+          schema: { type: string }
+        - name: key
+          in: path
+          required: true
+          description: |
+            Requirement key. Currently a JIRA issue key. Matched
+            case-insensitively and returned upper-cased as
+            `requirementKey`.
+          schema:
+            type: string
+            pattern: '^[A-Za-z][A-Za-z0-9]+-[0-9]+$'
+          example: GWCP-12345
+      responses:
+        '200':
+          description: The run exists. Reports how many of its tests cover the requirement.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TestRunRequirementTests' }
+        '400':
+          description: The requirement key is not valid (currently, not a JIRA issue key).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: The caller has no read access to the project.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: |
+            The project has no test run with this `run_id`. The id is
+            unknown, the run was deleted, or the run belongs to another
+            project; the three are not distinguished.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: The authorization lookup or the count query failed.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -264,6 +344,27 @@ components:
         totalCount:           { type: integer, format: int64 }
         totalCountIsEstimate: { type: boolean }
         facets:               { $ref: '#/components/schemas/TestRunFacets' }
+
+    TestRunRequirementTests:
+      type: object
+      required: [projectId, runId, requirementKey, hasTests, testCount]
+      properties:
+        projectId:
+          type: string
+          description: The project id from the path.
+        runId:
+          type: string
+          description: The run's client-supplied `run_id` from the path.
+        requirementKey:
+          type: string
+          description: The requirement key from the path, upper-cased.
+        hasTests:
+          type: boolean
+          description: True when `testCount` is greater than zero.
+        testCount:
+          type: integer
+          minimum: 0
+          description: Number of distinct tests in the run that cover the requirement.
 
     SavedView:
       type: object

@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	apiv2 "github.com/guidewire-oss/fern-platform/internal/api/v2"
+	tagsdomain "github.com/guidewire-oss/fern-platform/internal/domains/tags/domain"
 )
 
 type fakeJiraLookup struct {
@@ -28,15 +29,15 @@ func (f *fakeJiraLookup) CountJiraTaggedTestsInRun(_ context.Context, projectID,
 	return f.count, f.err
 }
 
-type jiraTestsResp struct {
-	ProjectID string `json:"projectId"`
-	RunID     string `json:"runId"`
-	IssueKey  string `json:"issueKey"`
-	HasTests  bool   `json:"hasTests"`
-	TestCount int    `json:"testCount"`
+type requirementTestsResp struct {
+	ProjectID      string `json:"projectId"`
+	RunID          string `json:"runId"`
+	RequirementKey string `json:"requirementKey"`
+	HasTests       bool   `json:"hasTests"`
+	TestCount      int    `json:"testCount"`
 }
 
-func TestJiraTestsHandler(t *testing.T) {
+func TestRequirementTestsHandler(t *testing.T) {
 	p1 := fakeScope{allowed: allow("p1")}
 	cases := []struct {
 		name       string
@@ -58,14 +59,17 @@ func TestJiraTestsHandler(t *testing.T) {
 		{"scope error", "p1", "GWCP-1", &fakeJiraLookup{}, fakeScope{err: errors.New("boom")}, http.StatusInternalServerError, false},
 		{"scope error with invalid key", "p1", "not-a-key", &fakeJiraLookup{}, fakeScope{err: errors.New("boom")}, http.StatusInternalServerError, false},
 		{"repo error", "p1", "GWCP-1", &fakeJiraLookup{err: errors.New("db down")}, p1, http.StatusInternalServerError, true},
+		// A run the project does not have is 404, not 200 with a zero count. The count is
+		// set to prove the handler never reports it alongside the error.
+		{"run not found", "p1", "GWCP-1", &fakeJiraLookup{count: 3, err: fmt.Errorf("lookup: %w", tagsdomain.ErrTestRunNotFound)}, p1, http.StatusNotFound, true},
 	}
 	gin.SetMode(gin.TestMode)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			r := gin.New()
-			apiv2.NewJiraTestsHandler(tc.repo).WithScope(tc.scope).Register(r.Group("/api/v2"))
+			apiv2.NewRequirementTestsHandler(tc.repo).WithScope(tc.scope).Register(r.Group("/api/v2"))
 			w := httptest.NewRecorder()
-			path := fmt.Sprintf("/api/v2/projects/%s/test-runs/run-9/jira/%s/tests", tc.pid, tc.key)
+			path := fmt.Sprintf("/api/v2/projects/%s/test-runs/run-9/requirements/%s/tests", tc.pid, tc.key)
 			r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
 
 			if w.Code != tc.wantCode {
@@ -73,6 +77,11 @@ func TestJiraTestsHandler(t *testing.T) {
 			}
 			if called := tc.repo.gotKey != ""; called != tc.wantCalled {
 				t.Fatalf("repo called = %v, want %v", called, tc.wantCalled)
+			}
+			if tc.wantCode == http.StatusNotFound {
+				if got := strings.TrimSpace(w.Body.String()); got != `{"error":"test run not found"}` {
+					t.Errorf("body = %s, want the test-run-not-found error", got)
+				}
 			}
 			if tc.wantCode != http.StatusOK {
 				return
@@ -83,11 +92,14 @@ func TestJiraTestsHandler(t *testing.T) {
 			if tc.repo.gotRun != "run-9" {
 				t.Errorf("runID passed = %q, want run-9", tc.repo.gotRun)
 			}
-			var resp jiraTestsResp
+			if strings.Contains(w.Body.String(), "issueKey") {
+				t.Errorf("body still uses the jira-specific field name: %s", w.Body.String())
+			}
+			var resp requirementTestsResp
 			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 				t.Fatalf("unmarshal: %v", err)
 			}
-			want := jiraTestsResp{tc.pid, "run-9", strings.ToUpper(tc.key), tc.repo.count > 0, tc.repo.count}
+			want := requirementTestsResp{tc.pid, "run-9", strings.ToUpper(tc.key), tc.repo.count > 0, tc.repo.count}
 			if resp != want {
 				t.Errorf("response = %+v, want %+v", resp, want)
 			}

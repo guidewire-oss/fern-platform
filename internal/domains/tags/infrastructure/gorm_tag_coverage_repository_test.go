@@ -9,6 +9,7 @@ import (
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
+	"github.com/guidewire-oss/fern-platform/internal/domains/tags/domain"
 	"github.com/guidewire-oss/fern-platform/internal/domains/tags/infrastructure"
 	"github.com/guidewire-oss/fern-platform/pkg/database"
 )
@@ -391,6 +392,12 @@ var _ = Describe("GormTagRepository/GetJiraTagCoverageByProject", Label("integra
 			Expect(err).NotTo(HaveOccurred())
 			return n
 		}
+		expectNotFound := func(project, runID string) {
+			GinkgoHelper()
+			n, err := repo.CountJiraTaggedTestsInRun(ctx, project, runID, "GWCP-12345")
+			Expect(err).To(MatchError(domain.ErrTestRunNotFound))
+			Expect(n).To(BeZero())
+		}
 
 		It("counts only the tagged specs in the run (case-insensitive)", func() {
 			_, su := newRun("proj-a", "run-1")
@@ -409,23 +416,39 @@ var _ = Describe("GormTagRepository/GetJiraTagCoverageByProject", Label("integra
 			Expect(count("proj-a", "run-1")).To(Equal(3))
 		})
 
-		It("is zero for an untagged run, another project's run, or a missing run", func() {
+		It("is zero, without error, for a run that exists but has nothing tagged", func() {
 			_, su := newRun("proj-a", "run-1")
 			addSpec(su, true)
 			_, su2 := newRun("proj-a", "run-2")
 			addSpec(su2, false)
 			Expect(count("proj-a", "run-2")).To(Equal(0))
-			Expect(count("proj-b", "run-1")).To(Equal(0))
-			Expect(count("proj-a", "nope")).To(Equal(0))
+
+			// No specs at all, and a tagged run with no specs: still a run, still zero.
+			newRun("proj-a", "run-empty")
+			Expect(count("proj-a", "run-empty")).To(Equal(0))
+			tagged, _ := newRun("proj-a", "run-tagged-empty")
+			Expect(db.Create(&database.TestRunTag{TestRunID: tagged.ID, TagID: jiraTag.ID}).Error).NotTo(HaveOccurred())
+			Expect(count("proj-a", "run-tagged-empty")).To(Equal(0))
 		})
 
-		It("excludes soft-deleted specs and soft-deleted runs", func() {
+		// A zero count must mean "the run has no such tests", so a run the project does not
+		// have is an error instead: run_id is globally unique, so proj-b asking for proj-a's
+		// run is as much a miss as a typo.
+		It("returns ErrTestRunNotFound for a missing run or another project's run", func() {
+			_, su := newRun("proj-a", "run-1")
+			addSpec(su, true)
+			expectNotFound("proj-a", "nope")
+			expectNotFound("proj-b", "run-1")
+			Expect(count("proj-a", "run-1")).To(Equal(1))
+		})
+
+		It("excludes soft-deleted specs, and treats a soft-deleted run as not found", func() {
 			tr, su := newRun("proj-a", "run-1")
 			addSpec(su, true)
 			Expect(db.Delete(addSpec(su, true)).Error).NotTo(HaveOccurred())
 			Expect(count("proj-a", "run-1")).To(Equal(1))
 			Expect(db.Delete(tr).Error).NotTo(HaveOccurred())
-			Expect(count("proj-a", "run-1")).To(Equal(0))
+			expectNotFound("proj-a", "run-1")
 		})
 
 		// Deleting a tag soft-deletes the tags row but leaves its spec_run_tags rows behind,

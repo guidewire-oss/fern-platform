@@ -322,25 +322,37 @@ func (r *GormTagRepository) GetSpecRunsByJiraTag(ctx context.Context, projectID,
 // run_id) that carry the JIRA tag. A tag on the test run itself covers every spec in it. Each
 // spec is counted once even when tagged at both levels. Soft-deleted tags do not count: deleting
 // a tag leaves its spec_run_tags rows in place.
+//
+// It returns domain.ErrTestRunNotFound when the project has no live run with that run_id: an
+// unknown id, a soft-deleted run, or a run that belongs to another project. A run that exists
+// with nothing tagged is 0 with a nil error, so callers can tell the two apart.
 func (r *GormTagRepository) CountJiraTaggedTestsInRun(ctx context.Context, projectID, runID, issueKey string) (int, error) {
 	var count int
-	err := r.db.WithContext(ctx).Raw(`
-		SELECT COUNT(DISTINCT sr.id)
-		FROM   test_runs  tr
-		JOIN   suite_runs su ON su.test_run_id  = tr.id AND su.deleted_at IS NULL
-		JOIN   spec_runs  sr ON sr.suite_run_id = su.id AND sr.deleted_at IS NULL
+	// The outer query yields the run's row (run_id is unique) or no row at all. The count is a
+	// scalar subquery so that a run with no tagged specs still yields its row, with 0.
+	res := r.db.WithContext(ctx).Raw(`
+		SELECT (
+		    SELECT COUNT(DISTINCT sr.id)
+		    FROM   suite_runs su
+		    JOIN   spec_runs  sr ON sr.suite_run_id = su.id AND sr.deleted_at IS NULL
+		    WHERE  su.test_run_id = tr.id AND su.deleted_at IS NULL
+		      AND (EXISTS (
+		               SELECT 1 FROM spec_run_tags srt JOIN tags t ON t.id = srt.tag_id
+		               WHERE  srt.spec_run_id = sr.id AND t.deleted_at IS NULL
+		                 AND  t.category = 'jira' AND UPPER(t.value) = UPPER(?))
+		        OR EXISTS (
+		               SELECT 1 FROM test_run_tags trt JOIN tags t ON t.id = trt.tag_id
+		               WHERE  trt.test_run_id = tr.id AND t.deleted_at IS NULL
+		                 AND  t.category = 'jira' AND UPPER(t.value) = UPPER(?)))
+		) AS tagged
+		FROM   test_runs tr
 		WHERE  tr.project_id = ? AND tr.run_id = ? AND tr.deleted_at IS NULL
-		  AND (EXISTS (
-		           SELECT 1 FROM spec_run_tags srt JOIN tags t ON t.id = srt.tag_id
-		           WHERE  srt.spec_run_id = sr.id AND t.deleted_at IS NULL
-		             AND  t.category = 'jira' AND UPPER(t.value) = UPPER(?))
-		    OR EXISTS (
-		           SELECT 1 FROM test_run_tags trt JOIN tags t ON t.id = trt.tag_id
-		           WHERE  trt.test_run_id = tr.id AND t.deleted_at IS NULL
-		             AND  t.category = 'jira' AND UPPER(t.value) = UPPER(?)))
-	`, projectID, runID, issueKey, issueKey).Scan(&count).Error
-	if err != nil {
-		return 0, fmt.Errorf("failed to count jira-tagged tests in run: %w", err)
+	`, issueKey, issueKey, projectID, runID).Scan(&count)
+	if res.Error != nil {
+		return 0, fmt.Errorf("failed to count jira-tagged tests in run: %w", res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return 0, domain.ErrTestRunNotFound
 	}
 	return count, nil
 }
