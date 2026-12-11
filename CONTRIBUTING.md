@@ -47,7 +47,7 @@ By participating in this project, you agree to abide by our Code of Conduct. Ple
 
 Ensure you have the following tools installed:
 
-- **Go 1.21+** - [Installation guide](https://golang.org/doc/install)
+- **Go 1.26+** - [Installation guide](https://golang.org/doc/install)
 - **Docker** - [Installation guide](https://docs.docker.com/get-docker/)
 - **kubectl** - [Installation guide](https://kubernetes.io/docs/tasks/tools/)
 - **k3d** - [Installation guide](https://k3d.io/v5.4.6/#installation)

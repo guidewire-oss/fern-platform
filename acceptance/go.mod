@@ -1,6 +1,8 @@
 module github.com/guidewire-oss/fern-platform/acceptance
 
-go 1.23.0
+go 1.26.0
+
+toolchain go1.27.4
 
 require (
 	github.com/onsi/ginkgo/v2 v2.23.4

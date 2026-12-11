@@ -117,7 +117,7 @@ exact prod-like topology.
 - [k3d](https://k3d.io/) ≥ v5
 - `kubectl`, `helm`
 - [KubeVela CLI](https://kubevela.io/docs/installation/kubernetes#install-vela-cli)
-- Go 1.23+ (Makefile uses Go for arch detection)
+- Go 1.26+ (Makefile uses Go for arch detection)
 - 8 GB RAM free
 
 **One-time host setup (needed for Keycloak OAuth)**
