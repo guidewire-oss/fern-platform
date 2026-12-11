@@ -12,7 +12,7 @@ COPY web-v2/ ./
 RUN pnpm build
 
 # Go build stage
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
 
 # Build arguments for cross-compilation
 ARG TARGETOS

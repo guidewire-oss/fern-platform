@@ -1,4 +1,8 @@
 {
   "name": "ci",
-  "sdk": "go"
+  "engineVersion": "v0.21.12",
+  "sdk": {
+    "source": "go"
+  },
+  "disableDefaultFunctionCaching": true
 }

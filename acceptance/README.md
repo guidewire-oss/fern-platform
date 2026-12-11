@@ -16,7 +16,7 @@ Each package has its own test suite and can be run independently.
 
 ## Prerequisites
 
-1. Go 1.22 or higher
+1. Go 1.26 or higher
 2. Ginkgo CLI: `go install github.com/onsi/ginkgo/v2/ginkgo@latest`
 3. Playwright browsers: `go run github.com/playwright-community/playwright-go/cmd/playwright@v0.4802.0 install --with-deps chromium`
 4. Fern Platform running at the configured URL

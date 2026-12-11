@@ -15,7 +15,7 @@ The CI/CD pipeline is built using [Dagger](https://dagger.io/), a programmable C
 
 - Dagger v0.16.3 or later
 - Docker
-- Go 1.21+ (for local development)
+- Go 1.26+ (for local development)
 
 ## Local Usage
 
