@@ -1,6 +1,13 @@
 package domain
 
-import "time"
+import (
+	"errors"
+	"time"
+)
+
+// ErrTestRunNotFound is returned by run-scoped lookups when the project has no live
+// (non-deleted) test run with the requested run_id.
+var ErrTestRunNotFound = errors.New("test run not found")
 
 // CoverageCount holds aggregated test-run counts for a single JIRA issue key.
 type CoverageCount struct {

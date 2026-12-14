@@ -9,6 +9,7 @@ import (
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
+	"github.com/guidewire-oss/fern-platform/internal/domains/tags/domain"
 	"github.com/guidewire-oss/fern-platform/internal/domains/tags/infrastructure"
 	"github.com/guidewire-oss/fern-platform/pkg/database"
 )
@@ -362,6 +363,109 @@ var _ = Describe("GormTagRepository/GetJiraTagCoverageByProject", Label("integra
 
 			Expect(err).NotTo(HaveOccurred())
 			Expect(rows).To(BeEmpty())
+		})
+	})
+	Describe("CountJiraTaggedTestsInRun", func() {
+		var jiraTag *database.Tag
+		BeforeEach(func() {
+			jiraTag = &database.Tag{Name: "jira:gwcp-12345", Category: "jira", Value: "gwcp-12345"}
+			Expect(db.Create(jiraTag).Error).NotTo(HaveOccurred())
+		})
+
+		newRun := func(project, runID string) (*database.TestRun, *database.SuiteRun) {
+			tr := &database.TestRun{ProjectID: project, RunID: runID, Status: "passed", StartTime: time.Now()}
+			Expect(db.Create(tr).Error).NotTo(HaveOccurred())
+			su := &database.SuiteRun{TestRunID: tr.ID, SuiteName: "s", Status: "passed", StartTime: time.Now()}
+			Expect(db.Create(su).Error).NotTo(HaveOccurred())
+			return tr, su
+		}
+		addSpec := func(su *database.SuiteRun, tagged bool) *database.SpecRun {
+			sr := &database.SpecRun{SuiteRunID: su.ID, SpecName: "sp", Status: "passed", StartTime: time.Now()}
+			Expect(db.Create(sr).Error).NotTo(HaveOccurred())
+			if tagged {
+				Expect(db.Exec("INSERT INTO spec_run_tags (spec_run_id, tag_id) VALUES (?, ?)", sr.ID, jiraTag.ID).Error).NotTo(HaveOccurred())
+			}
+			return sr
+		}
+		count := func(project, runID string) int {
+			n, err := repo.CountJiraTaggedTestsInRun(ctx, project, runID, "GWCP-12345")
+			Expect(err).NotTo(HaveOccurred())
+			return n
+		}
+		expectNotFound := func(project, runID string) {
+			GinkgoHelper()
+			n, err := repo.CountJiraTaggedTestsInRun(ctx, project, runID, "GWCP-12345")
+			Expect(err).To(MatchError(domain.ErrTestRunNotFound))
+			Expect(n).To(BeZero())
+		}
+
+		It("counts only the tagged specs in the run (case-insensitive)", func() {
+			_, su := newRun("proj-a", "run-1")
+			addSpec(su, true)
+			addSpec(su, true)
+			addSpec(su, false)
+			Expect(count("proj-a", "run-1")).To(Equal(2))
+		})
+
+		It("counts every spec when the run itself is tagged, without double counting", func() {
+			tr, su := newRun("proj-a", "run-1")
+			Expect(db.Create(&database.TestRunTag{TestRunID: tr.ID, TagID: jiraTag.ID}).Error).NotTo(HaveOccurred())
+			addSpec(su, true)
+			addSpec(su, false)
+			addSpec(su, false)
+			Expect(count("proj-a", "run-1")).To(Equal(3))
+		})
+
+		It("is zero, without error, for a run that exists but has nothing tagged", func() {
+			_, su := newRun("proj-a", "run-1")
+			addSpec(su, true)
+			_, su2 := newRun("proj-a", "run-2")
+			addSpec(su2, false)
+			Expect(count("proj-a", "run-2")).To(Equal(0))
+
+			// No specs at all, and a tagged run with no specs: still a run, still zero.
+			newRun("proj-a", "run-empty")
+			Expect(count("proj-a", "run-empty")).To(Equal(0))
+			tagged, _ := newRun("proj-a", "run-tagged-empty")
+			Expect(db.Create(&database.TestRunTag{TestRunID: tagged.ID, TagID: jiraTag.ID}).Error).NotTo(HaveOccurred())
+			Expect(count("proj-a", "run-tagged-empty")).To(Equal(0))
+		})
+
+		// A zero count must mean "the run has no such tests", so a run the project does not
+		// have is an error instead: run_id is globally unique, so proj-b asking for proj-a's
+		// run is as much a miss as a typo.
+		It("returns ErrTestRunNotFound for a missing run or another project's run", func() {
+			_, su := newRun("proj-a", "run-1")
+			addSpec(su, true)
+			expectNotFound("proj-a", "nope")
+			expectNotFound("proj-b", "run-1")
+			Expect(count("proj-a", "run-1")).To(Equal(1))
+		})
+
+		It("excludes soft-deleted specs, and treats a soft-deleted run as not found", func() {
+			tr, su := newRun("proj-a", "run-1")
+			addSpec(su, true)
+			Expect(db.Delete(addSpec(su, true)).Error).NotTo(HaveOccurred())
+			Expect(count("proj-a", "run-1")).To(Equal(1))
+			Expect(db.Delete(tr).Error).NotTo(HaveOccurred())
+			expectNotFound("proj-a", "run-1")
+		})
+
+		// Deleting a tag soft-deletes the tags row but leaves its spec_run_tags rows behind,
+		// so the tag must be filtered out by deleted_at at both tagging levels.
+		It("ignores a soft-deleted tag at both the spec level and the run level", func() {
+			_, su := newRun("proj-a", "run-spec")
+			addSpec(su, true)
+			tr, su2 := newRun("proj-a", "run-level")
+			Expect(db.Create(&database.TestRunTag{TestRunID: tr.ID, TagID: jiraTag.ID}).Error).NotTo(HaveOccurred())
+			addSpec(su2, false)
+			Expect(count("proj-a", "run-spec")).To(Equal(1))
+			Expect(count("proj-a", "run-level")).To(Equal(1))
+
+			Expect(db.Delete(jiraTag).Error).NotTo(HaveOccurred()) // soft delete
+
+			Expect(count("proj-a", "run-spec")).To(Equal(0))
+			Expect(count("proj-a", "run-level")).To(Equal(0))
 		})
 	})
 })
