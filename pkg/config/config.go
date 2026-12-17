@@ -20,6 +20,7 @@ type Config struct {
 	Services   ServicesConfig   `mapstructure:"services"`
 	Redis      RedisConfig      `mapstructure:"redis"`
 	LLM        LLMConfig        `mapstructure:"llm"`
+	MCP        MCPConfig        `mapstructure:"mcp"`
 	Monitoring MonitoringConfig `mapstructure:"monitoring"`
 }
 
@@ -158,6 +159,12 @@ type LLMProvider struct {
 	BaseURL string `mapstructure:"baseUrl"`
 	Model   string `mapstructure:"model"`
 	Enabled bool   `mapstructure:"enabled"`
+}
+
+// MCPConfig controls the Model Context Protocol server mounted at /mcp.
+// It is off by default; set FERN_MCP_ENABLED=true to turn it on.
+type MCPConfig struct {
+	Enabled bool `mapstructure:"enabled"`
 }
 
 type MonitoringConfig struct {
@@ -312,6 +319,9 @@ func (m *Manager) setDefaults() {
 	viper.SetDefault("llm.cacheTTL", "1h")
 	viper.SetDefault("llm.maxTokens", 4000)
 	viper.SetDefault("llm.temperature", 0.7)
+
+	// MCP defaults
+	viper.SetDefault("mcp.enabled", false)
 
 	// Monitoring defaults
 	viper.SetDefault("monitoring.metrics.enabled", true)
@@ -477,6 +487,11 @@ func (m *Manager) bindEnvVars() error {
 		return err
 	}
 	if err := viper.BindEnv("llm.providers.huggingface.apiKey", "HUGGINGFACE_API_KEY"); err != nil {
+		return err
+	}
+
+	// MCP
+	if err := viper.BindEnv("mcp.enabled", "FERN_MCP_ENABLED"); err != nil {
 		return err
 	}
 

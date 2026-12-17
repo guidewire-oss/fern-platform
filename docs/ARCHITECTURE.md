@@ -27,6 +27,8 @@ fern-platform/
 │   │   │   └── interfaces/      # API adapters
 │   │   ├── auth/                # Authentication domain
 │   │   └── analytics/           # Analytics domain (future)
+│   ├── mcp/                     # MCP server adapter (off unless FERN_MCP_ENABLED)
+│   │   └── tools/               # One file per MCP tool
 │   ├── reporter/                # Legacy structure (being migrated)
 │   │   ├── api/                 # REST API handlers
 │   │   ├── graphql/             # GraphQL schema and resolvers
@@ -125,7 +127,7 @@ HTTP Router (Gin)
     ↓
 Middleware Chain (Auth, Logging, etc.)
     ↓
-Interface Adapters (REST/GraphQL Handlers)
+Interface Adapters (REST/GraphQL Handlers, MCP Tools)
     ↓
 Application Services (Use Cases)
     ↓
@@ -259,6 +261,27 @@ query {
 ```
 
 GraphQL schema is defined in `internal/reporter/graphql/schema.graphql` with resolver implementations in `internal/reporter/graphql/`.
+
+### MCP Server
+
+`/mcp` serves the [Model Context Protocol](https://modelcontextprotocol.io) so AI assistants
+(Claude Code, Cursor, Copilot and others) can query Fern data. It is a third inbound adapter
+next to REST and GraphQL, in `internal/mcp`, and it calls the same application services. It
+never queries the database directly, and Fern makes no LLM calls; the assistant does the
+reasoning.
+
+- **Off by default.** Set `FERN_MCP_ENABLED=true` (config key `mcp.enabled`). When off, `/mcp`
+  returns 404.
+- **Transport:** streamable HTTP, stateless, JSON responses, built on the official Go SDK
+  (`github.com/modelcontextprotocol/go-sdk`). No SSE transport.
+- **Auth:** the same middleware as `/api/v2`. Project-level authorization for tools is tracked
+  in #252.
+- **Tools** are read-only, one file each in `internal/mcp/tools/`, listed in `tools.All()`.
+  They register through `mcp.AddTool` and share helpers for paging (`cursor`/`limit`, default
+  50, max 200), a response size cap that sets `truncated: true`, error codes (`not_found`,
+  `invalid_argument`, `forbidden`, `internal`), and looking up a project by ID or name.
+- `get_server_info` returns the version and tool list; use it to check that a client is
+  connected.
 
 ## Testing Strategy
 

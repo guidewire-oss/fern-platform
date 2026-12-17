@@ -187,3 +187,20 @@ func TestEmbed_UnknownAPIRouteReturns404NotIndex(t *testing.T) {
 		t.Errorf("API 404 should not return SPA index")
 	}
 }
+
+// With FERN_MCP_ENABLED unset, /mcp is never mounted. An MCP client must get
+// a 404, not a 200 carrying the SPA's index page.
+func TestEmbed_UnmountedMCPReturns404NotIndex(t *testing.T) {
+	r := newTestRouter(t)
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(method, "/mcp", strings.NewReader("{}")))
+
+		if w.Code != http.StatusNotFound {
+			t.Errorf("%s /mcp: expected 404, got %d", method, w.Code)
+		}
+		if strings.Contains(w.Body.String(), "<div id=\"root\">") {
+			t.Errorf("%s /mcp: should not return SPA index", method)
+		}
+	}
+}

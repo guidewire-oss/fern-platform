@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
@@ -22,6 +23,8 @@ import (
 	projectsApp "github.com/guidewire-oss/fern-platform/internal/domains/projects/application"
 	testingapp "github.com/guidewire-oss/fern-platform/internal/domains/testing/application"
 	testinginfra "github.com/guidewire-oss/fern-platform/internal/domains/testing/infrastructure"
+	"github.com/guidewire-oss/fern-platform/internal/mcp"
+	mcptools "github.com/guidewire-oss/fern-platform/internal/mcp/tools"
 	"github.com/guidewire-oss/fern-platform/internal/reporter/graphql"
 	"github.com/guidewire-oss/fern-platform/internal/web"
 	"github.com/guidewire-oss/fern-platform/pkg/config"
@@ -31,6 +34,14 @@ import (
 	"github.com/guidewire-oss/fern-platform/pkg/middleware"
 	"github.com/guidewire-oss/fern-platform/pkg/tracing"
 	"gorm.io/gorm"
+)
+
+// Version and Commit are stamped at release time by goreleaser
+// (-X main.Version=... -X main.Commit=...). Plain `go build` leaves the
+// defaults; Commit then falls back to the VCS revision in the build info.
+var (
+	Version = "dev"
+	Commit  = ""
 )
 
 func main() {
@@ -224,6 +235,20 @@ func main() {
 	})
 	logger.WithService("fern-platform").Info("v2 API surface mounted at /api/v2")
 
+	// MCP server (#250). Off unless FERN_MCP_ENABLED=true. It sits behind
+	// the same auth middleware as /api/v2; project-level scoping is #252,
+	// so don't enable it on a shared deployment before that lands.
+	// Must be mounted before web.Register, whose NoRoute is the catch-all.
+	if mcp.Mount(router, mcp.Options{
+		Enabled: cfg.MCP.Enabled,
+		Info:    mcp.ServerInfo{Name: "fern-platform", Version: Version, Commit: buildCommit()},
+		Deps:    mcp.Deps{Projects: projectService},
+		Tools:   mcptools.All(),
+		Logger:  logger,
+	}, authMiddleware.RequireAuth()) {
+		logger.WithService("fern-platform").Info("MCP server mounted at /mcp")
+	}
+
 	// Prometheus text exposition for scrapers. The format is
 	// version 0.0.4; PrometheusContentType matches what scrapers
 	// expect by default, so no scrape_config tweaks are needed.
@@ -298,6 +323,22 @@ func main() {
 	}
 
 	logger.WithService("fern-platform").Info("Server exited")
+}
+
+// buildCommit returns the stamped Commit, or the VCS revision Go records
+// when building from a git checkout, or "" if neither is known.
+func buildCommit() string {
+	if Commit != "" {
+		return Commit
+	}
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range info.Settings {
+			if s.Key == "vcs.revision" {
+				return s.Value
+			}
+		}
+	}
+	return ""
 }
 
 // splitSpace tokenizes a space-separated env var into a slice with
