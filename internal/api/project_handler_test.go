@@ -43,6 +43,14 @@ func (m *MockProjectRepository) FindByProjectID(ctx context.Context, projectID p
 	return args.Get(0).(*projectsDomain.Project), args.Error(1)
 }
 
+func (m *MockProjectRepository) FindByName(ctx context.Context, name string) ([]*projectsDomain.Project, error) {
+	args := m.Called(ctx, name)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).([]*projectsDomain.Project), args.Error(1)
+}
+
 func (m *MockProjectRepository) FindByTeam(ctx context.Context, team projectsDomain.Team) ([]*projectsDomain.Project, error) {
 	args := m.Called(ctx, team)
 	if args.Get(0) == nil {

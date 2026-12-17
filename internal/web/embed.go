@@ -30,6 +30,7 @@ var reservedPrefixes = []string{
 	"/auth/",
 	"/health",
 	"/metrics",
+	"/mcp",
 	"/legacy",
 	"/web/",
 }

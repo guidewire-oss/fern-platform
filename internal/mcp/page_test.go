@@ -1,0 +1,121 @@
+package mcp_test
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/guidewire-oss/fern-platform/internal/mcp"
+)
+
+func TestResolvePage_Limits(t *testing.T) {
+	cases := []struct {
+		limit, want int
+	}{
+		{0, mcp.DefaultPageSize},
+		{-5, mcp.DefaultPageSize},
+		{10, 10},
+		{mcp.MaxPageSize, mcp.MaxPageSize},
+		{mcp.MaxPageSize + 1, mcp.MaxPageSize},
+		{100000, mcp.MaxPageSize},
+	}
+	for _, tc := range cases {
+		w, err := mcp.ResolvePage(mcp.PageInput{Limit: tc.limit})
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, w.Limit, "limit %d", tc.limit)
+		assert.Equal(t, 0, w.Offset)
+		assert.Equal(t, tc.want+1, w.FetchLimit())
+	}
+}
+
+func TestResolvePage_InvalidCursor(t *testing.T) {
+	enc := func(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
+	for _, cursor := range []string{
+		"not base64!",
+		enc("12"),     // missing prefix
+		enc("o1:abc"), // not a number
+		enc("o1:-3"),  // negative
+		enc("o2:10"),  // unknown version
+	} {
+		_, err := mcp.ResolvePage(mcp.PageInput{Cursor: cursor})
+		var te *mcp.ToolError
+		require.ErrorAs(t, err, &te, "cursor %q", cursor)
+		assert.Equal(t, mcp.CodeInvalidArgument, te.Code)
+	}
+}
+
+func TestBuildPage_WalksAllItems(t *testing.T) {
+	all := make([]int, 25)
+	for i := range all {
+		all[i] = i
+	}
+
+	// Simulate a tool fetching w.FetchLimit() rows at w.Offset each call.
+	var got []int
+	in := mcp.PageInput{Limit: 10}
+	pages := 0
+	for {
+		w, err := mcp.ResolvePage(in)
+		require.NoError(t, err)
+		end := min(w.Offset+w.FetchLimit(), len(all))
+		page := mcp.BuildPage(w, all[w.Offset:end])
+		got = append(got, page.Items...)
+		pages++
+		assert.False(t, page.Truncated)
+		if page.NextCursor == "" {
+			break
+		}
+		in.Cursor = page.NextCursor
+		require.Less(t, pages, 10, "pagination did not terminate")
+	}
+
+	assert.Equal(t, all, got)
+	assert.Equal(t, 3, pages)
+}
+
+func TestBuildPage_EmptyHasItemsArray(t *testing.T) {
+	page := mcp.BuildPage[string](mcp.Window{Limit: 10}, nil)
+
+	b, err := json.Marshal(page)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"items":[]}`, string(b))
+}
+
+func TestBuildPage_SizeCapTruncatesAndResumes(t *testing.T) {
+	// Each item is ~10 KiB, so only a few fit under the cap.
+	big := strings.Repeat("x", 10*1024)
+	rows := make([]string, 20)
+	for i := range rows {
+		rows[i] = big
+	}
+	w, err := mcp.ResolvePage(mcp.PageInput{Limit: 50})
+	require.NoError(t, err)
+
+	page := mcp.BuildPage(w, rows)
+
+	assert.True(t, page.Truncated)
+	assert.Less(t, len(page.Items), len(rows))
+	b, err := json.Marshal(page.Items)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(b), mcp.MaxResponseBytes)
+
+	// The cursor resumes at the first dropped item.
+	next, err := mcp.ResolvePage(mcp.PageInput{Cursor: page.NextCursor})
+	require.NoError(t, err)
+	assert.Equal(t, len(page.Items), next.Offset)
+}
+
+func TestBuildPage_KeepsOneOversizedItem(t *testing.T) {
+	huge := strings.Repeat("y", mcp.MaxResponseBytes*2)
+	page := mcp.BuildPage(mcp.Window{Limit: 10}, []string{huge, "next"})
+
+	require.Len(t, page.Items, 1, "a single oversized row must still make progress")
+	assert.True(t, page.Truncated)
+	next, err := mcp.ResolvePage(mcp.PageInput{Cursor: page.NextCursor})
+	require.NoError(t, err)
+	assert.Equal(t, 1, next.Offset)
+}

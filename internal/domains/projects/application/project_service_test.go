@@ -8,6 +8,7 @@ import (
 	"github.com/guidewire-oss/fern-platform/internal/domains/projects/domain"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 )
 
 // MockProjectRepository is a mock implementation of domain.ProjectRepository
@@ -44,6 +45,14 @@ func (m *MockProjectRepository) FindByProjectID(ctx context.Context, projectID d
 		return nil, args.Error(1)
 	}
 	return args.Get(0).(*domain.Project), args.Error(1)
+}
+
+func (m *MockProjectRepository) FindByName(ctx context.Context, name string) ([]*domain.Project, error) {
+	args := m.Called(ctx, name)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).([]*domain.Project), args.Error(1)
 }
 
 func (m *MockProjectRepository) FindByTeam(ctx context.Context, team domain.Team) ([]*domain.Project, error) {
@@ -296,4 +305,35 @@ func TestProjectService_UpdateProject_NotFound(t *testing.T) {
 	assert.ErrorIs(t, err, domain.ErrProjectNotFound)
 
 	mockRepo.AssertExpectations(t)
+}
+func TestProjectService_FindProjectsByName(t *testing.T) {
+	t.Run("returns the repository's matches", func(t *testing.T) {
+		ctx := context.Background()
+		mockRepo := new(MockProjectRepository)
+		service := application.NewProjectService(mockRepo, new(MockProjectPermissionRepository))
+
+		p, err := domain.NewProject("proj-a", "Checkout", "team-a")
+		require.NoError(t, err)
+		mockRepo.On("FindByName", ctx, "checkout").Return([]*domain.Project{p}, nil)
+
+		projects, err := service.FindProjectsByName(ctx, "checkout")
+
+		require.NoError(t, err)
+		assert.Equal(t, []*domain.Project{p}, projects)
+		mockRepo.AssertExpectations(t)
+	})
+
+	t.Run("wraps repository errors", func(t *testing.T) {
+		ctx := context.Background()
+		mockRepo := new(MockProjectRepository)
+		service := application.NewProjectService(mockRepo, new(MockProjectPermissionRepository))
+
+		mockRepo.On("FindByName", ctx, "checkout").Return(nil, assert.AnError)
+
+		projects, err := service.FindProjectsByName(ctx, "checkout")
+
+		assert.Nil(t, projects)
+		assert.ErrorIs(t, err, assert.AnError)
+		assert.Contains(t, err.Error(), "failed to find projects by name")
+	})
 }

@@ -96,6 +96,28 @@ func (r *GormProjectRepository) FindByTeam(ctx context.Context, team domain.Team
 	return projects, nil
 }
 
+// FindByName retrieves every project whose name matches, ignoring case,
+// ordered by project ID so callers get a stable list.
+func (r *GormProjectRepository) FindByName(ctx context.Context, name string) ([]*domain.Project, error) {
+	var dbProjects []database.ProjectDetails
+	if err := r.db.WithContext(ctx).
+		Where("LOWER(name) = LOWER(?)", name).
+		Order("project_id").
+		Find(&dbProjects).Error; err != nil {
+		return nil, fmt.Errorf("failed to find projects by name: %w", err)
+	}
+
+	projects := make([]*domain.Project, 0, len(dbProjects))
+	for i := range dbProjects {
+		project, err := r.toDomainModel(&dbProjects[i])
+		if err != nil {
+			return nil, err
+		}
+		projects = append(projects, project)
+	}
+	return projects, nil
+}
+
 // FindAll retrieves all projects with pagination
 func (r *GormProjectRepository) FindAll(ctx context.Context, limit, offset int) ([]*domain.Project, int64, error) {
 	var dbProjects []database.ProjectDetails

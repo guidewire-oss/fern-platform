@@ -889,6 +889,18 @@ var _ = Describe("Manager.Load with env vars", func() {
 		_ = os.Unsetenv("SERVER_PORT")
 		_ = os.Unsetenv("DB_USER")
 		_ = os.Unsetenv("DB_PASS")
+		_ = os.Unsetenv("FERN_MCP_ENABLED")
+	})
+
+	It("leaves the MCP server disabled by default", func() {
+		Expect(m.Load("")).To(Succeed())
+		Expect(config.GetConfig().MCP.Enabled).To(BeFalse())
+	})
+
+	It("enables the MCP server from FERN_MCP_ENABLED", func() {
+		Expect(os.Setenv("FERN_MCP_ENABLED", "true")).To(Succeed())
+		Expect(m.Load("")).To(Succeed())
+		Expect(config.GetConfig().MCP.Enabled).To(BeTrue())
 	})
 
 	It("successfully binds SERVER_PORT env var", func() {
