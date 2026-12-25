@@ -1607,6 +1607,105 @@ var _ = Describe("TestRunHandler", func() {
 
 				Expect(w.Code).To(Equal(http.StatusCreated))
 			})
+
+			// https://github.com/guidewire-oss/fern-platform/issues/195
+			Context("when test_seed matches an existing run", func() {
+				var existing *domain.TestRun
+
+				submit := func(projectID string) *httptest.ResponseRecorder {
+					jsonBody, err := json.Marshal(TestRunRequest{
+						TestProjectID: projectID,
+						TestSeed:      42,
+						SuiteRuns: []SuiteRun{
+							{
+								SuiteName: "Suite 1",
+								SpecRuns:  []SpecRun{{SpecDescription: "Spec 1", Status: "passed"}},
+							},
+						},
+					})
+					Expect(err).NotTo(HaveOccurred())
+
+					httpReq := httptest.NewRequest("POST", "/api/v1/test-runs", bytes.NewBuffer(jsonBody))
+					httpReq.Header.Set("Content-Type", "application/json")
+					w := httptest.NewRecorder()
+					publicRouter.ServeHTTP(w, httpReq)
+					return w
+				}
+
+				expectNothingWritten := func() {
+					suiteRunRepo.AssertNotCalled(GinkgoT(), "Create", mock.Anything, mock.Anything)
+					specRunRepo.AssertNotCalled(GinkgoT(), "Create", mock.Anything, mock.Anything)
+					testRunRepo.AssertNotCalled(GinkgoT(), "Update", mock.Anything, mock.Anything)
+				}
+
+				BeforeEach(func() {
+					existing = &domain.TestRun{ID: 7, RunID: "42", ProjectID: "project-123", Status: "passed"}
+
+					// The database assigns the ID that the suite's specs refer to.
+					suiteRunRepo.On("Create", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+						args.Get(1).(*domain.SuiteRun).ID = 1
+					}).Return(nil).Maybe()
+					specRunRepo.On("Create", mock.Anything, mock.Anything).Return(nil).Maybe()
+					testRunRepo.On("Update", mock.Anything, mock.Anything).Return(nil).Maybe()
+
+					other, err := projectsDomain.NewProject("project-456", "Other Project", "team-1")
+					Expect(err).NotTo(HaveOccurred())
+					projectRepo.On("FindByProjectID", mock.Anything, projectsDomain.ProjectID("project-456")).Return(other, nil).Maybe()
+					projectRepo.On("FindByProjectID", mock.Anything, projectsDomain.ProjectID("missing")).Return(nil, projectsDomain.ErrProjectNotFound).Maybe()
+					projectRepo.On("FindByProjectID", mock.Anything, projectsDomain.ProjectID("broken")).Return(nil, errors.New("db error")).Maybe()
+				})
+
+				It("should add the results to the run when the project matches", func() {
+					testRunRepo.On("GetByRunID", mock.Anything, "42").Return(existing, nil)
+
+					w := submit("project-123")
+
+					Expect(w.Code).To(Equal(http.StatusCreated))
+					suiteRunRepo.AssertNumberOfCalls(GinkgoT(), "Create", 1)
+					testRunRepo.AssertNumberOfCalls(GinkgoT(), "Update", 1)
+				})
+
+				It("should reject a different project", func() {
+					testRunRepo.On("GetByRunID", mock.Anything, "42").Return(existing, nil)
+
+					w := submit("project-456")
+
+					Expect(w.Code).To(Equal(http.StatusConflict))
+					Expect(w.Body.String()).NotTo(ContainSubstring("project-123"))
+					expectNothingWritten()
+				})
+
+				It("should return not found for a nonexistent project", func() {
+					testRunRepo.On("GetByRunID", mock.Anything, "42").Return(existing, nil)
+
+					w := submit("missing")
+
+					Expect(w.Code).To(Equal(http.StatusNotFound))
+					Expect(w.Body.String()).To(ContainSubstring("project 'missing' not found"))
+					expectNothingWritten()
+				})
+
+				It("should return internal server error when the project lookup fails", func() {
+					testRunRepo.On("GetByRunID", mock.Anything, "42").Return(existing, nil)
+
+					w := submit("broken")
+
+					Expect(w.Code).To(Equal(http.StatusInternalServerError))
+					Expect(w.Body.String()).NotTo(ContainSubstring("db error"))
+					expectNothingWritten()
+				})
+
+				It("should reject a different project when the run is created concurrently", func() {
+					testRunRepo.On("GetByRunID", mock.Anything, "42").Return(nil, errors.New("not found")).Once()
+					testRunRepo.On("Create", mock.Anything, mock.Anything).Return(errors.New("duplicate key value violates unique constraint")).Once()
+					testRunRepo.On("GetByRunID", mock.Anything, "42").Return(existing, nil).Once()
+
+					w := submit("project-456")
+
+					Expect(w.Code).To(Equal(http.StatusConflict))
+					expectNothingWritten()
+				})
+			})
 		})
 
 		Describe("startTestRun", func() {

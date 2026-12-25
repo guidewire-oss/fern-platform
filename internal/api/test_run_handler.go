@@ -621,6 +621,12 @@ func (h *TestRunHandler) recordTestRun(c *gin.Context) {
 	}
 
 	// At this point, testRun exists (either was already there or was concurrently created)
+	// The seed alone identifies it, so it may belong to another project
+	if testRun.ProjectID != req.TestProjectID {
+		h.rejectProjectMismatch(c, req.TestProjectID, runID)
+		return
+	}
+
 	// Add the new suite runs to the existing test run
 	if testRun != nil {
 		for _, suite := range domainSuiteRuns {
@@ -664,6 +670,21 @@ func (h *TestRunHandler) recordTestRun(c *gin.Context) {
 
 	response := ConvertDomainTestRunToAPI(testRun)
 	c.JSON(http.StatusCreated, response)
+}
+
+// rejectProjectMismatch responds to a submission for projectID whose seed matches
+// a run of another project: 404 if projectID does not exist, otherwise 409.
+func (h *TestRunHandler) rejectProjectMismatch(c *gin.Context, projectID, runID string) {
+	_, err := h.projectService.GetProject(c.Request.Context(), projectsDomain.ProjectID(projectID))
+	switch {
+	case err == nil:
+		c.JSON(http.StatusConflict, gin.H{"error": fmt.Sprintf("test_seed %s is already used by a test run of another project", runID)})
+	case errors.Is(err, projectsDomain.ErrProjectNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": fmt.Sprintf("project '%s' not found", projectID)})
+	default:
+		h.logger.WithError(err).Error("Failed to validate project")
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to validate project"})
+	}
 }
 
 // startTestRun handles POST /api/v1/test-runs/start (public)
