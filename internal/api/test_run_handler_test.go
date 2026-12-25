@@ -15,6 +15,7 @@ import (
 	projectsApp "github.com/guidewire-oss/fern-platform/internal/domains/projects/application"
 	projectsDomain "github.com/guidewire-oss/fern-platform/internal/domains/projects/domain"
 	tagsApp "github.com/guidewire-oss/fern-platform/internal/domains/tags/application"
+	tagsDomain "github.com/guidewire-oss/fern-platform/internal/domains/tags/domain"
 	"github.com/guidewire-oss/fern-platform/internal/domains/testing/application"
 	"github.com/guidewire-oss/fern-platform/internal/domains/testing/domain"
 	testMocks "github.com/guidewire-oss/fern-platform/internal/testhelpers"
@@ -1616,6 +1617,7 @@ var _ = Describe("TestRunHandler", func() {
 					jsonBody, err := json.Marshal(TestRunRequest{
 						TestProjectID: projectID,
 						TestSeed:      42,
+						Tags:          []Tag{{Name: "smoke"}},
 						SuiteRuns: []SuiteRun{
 							{
 								SuiteName: "Suite 1",
@@ -1694,6 +1696,26 @@ var _ = Describe("TestRunHandler", func() {
 					Expect(w.Body.String()).NotTo(ContainSubstring("db error"))
 					expectNothingWritten()
 				})
+
+				DescribeTable("should not create tags for a rejected submission",
+					func(projectID string, status int) {
+						tag := tagsDomain.ReconstructTag("1", "smoke", "", "smoke", time.Now())
+						tagRepo := new(testMocks.MockTagRepository)
+						tagRepo.On("FindByName", mock.Anything, "smoke").Return(nil, errors.New("not found")).Twice()
+						tagRepo.On("Save", mock.Anything, mock.Anything).Return(nil).Maybe()
+						tagRepo.On("FindByName", mock.Anything, "smoke").Return(tag, nil).Maybe()
+						handler.SetTagService(tagsApp.NewTagService(tagRepo))
+						testRunRepo.On("GetByRunID", mock.Anything, "42").Return(existing, nil)
+
+						w := submit(projectID)
+
+						Expect(w.Code).To(Equal(status))
+						tagRepo.AssertNotCalled(GinkgoT(), "Save", mock.Anything, mock.Anything)
+						expectNothingWritten()
+					},
+					Entry("for a different project", "project-456", http.StatusConflict),
+					Entry("for a nonexistent project", "missing", http.StatusNotFound),
+				)
 
 				It("should reject a different project when the run is created concurrently", func() {
 					testRunRepo.On("GetByRunID", mock.Anything, "42").Return(nil, errors.New("not found")).Once()

@@ -538,6 +538,31 @@ func (h *TestRunHandler) recordTestRun(c *gin.Context) {
 		return
 	}
 
+	// Determine runID
+	var runID string
+	if req.TestSeed != 0 {
+		runID = strconv.FormatUint(req.TestSeed, 10)
+	} else {
+		runID = uuid.New().String()
+	}
+
+	// Look up existing run if seed provided
+	var testRun *domain.TestRun
+	if req.TestSeed != 0 {
+		existing, err := h.testingService.GetTestRunByRunID(c.Request.Context(), runID)
+		if err == nil && existing != nil {
+			testRun = existing
+			h.logger.Debug("Test run exists", "runID", runID)
+		}
+	}
+
+	// The seed alone identifies the run, so it may belong to another project.
+	// Check before processing tags, which creates the ones that don't exist yet.
+	if testRun != nil && testRun.ProjectID != req.TestProjectID {
+		h.rejectProjectMismatch(c, req.TestProjectID, runID)
+		return
+	}
+
 	// Process tags before converting to domain objects
 	if h.tagService != nil {
 		if err := ProcessTestRunTags(c.Request.Context(), h.tagService, &req); err != nil {
@@ -560,24 +585,6 @@ func (h *TestRunHandler) recordTestRun(c *gin.Context) {
 	}
 	totalTests, passedTests, failedTests, skippedTests :=
 		CalculateOverallTestCounts(domainSuiteRuns)
-
-	// Determine runID
-	var runID string
-	if req.TestSeed != 0 {
-		runID = strconv.FormatUint(req.TestSeed, 10)
-	} else {
-		runID = uuid.New().String()
-	}
-
-	// Look up existing run if seed provided
-	var testRun *domain.TestRun
-	if req.TestSeed != 0 {
-		existing, err := h.testingService.GetTestRunByRunID(c.Request.Context(), runID)
-		if err == nil && existing != nil {
-			testRun = existing
-			h.logger.Debug("Test run exists", "runID", runID)
-		}
-	}
 
 	if testRun == nil {
 		// brand new run
@@ -617,16 +624,15 @@ func (h *TestRunHandler) recordTestRun(c *gin.Context) {
 			c.JSON(http.StatusCreated, response)
 			return
 		}
-		// If it already existed (concurrent creation), continue to add suite runs below
+		// If it already existed (concurrent creation), continue to add suite runs below,
+		// unless the other request was for another project
+		if testRun.ProjectID != req.TestProjectID {
+			h.rejectProjectMismatch(c, req.TestProjectID, runID)
+			return
+		}
 	}
 
 	// At this point, testRun exists (either was already there or was concurrently created)
-	// The seed alone identifies it, so it may belong to another project
-	if testRun.ProjectID != req.TestProjectID {
-		h.rejectProjectMismatch(c, req.TestProjectID, runID)
-		return
-	}
-
 	// Add the new suite runs to the existing test run
 	if testRun != nil {
 		for _, suite := range domainSuiteRuns {
