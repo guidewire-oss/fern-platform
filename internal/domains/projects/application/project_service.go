@@ -187,6 +187,16 @@ func (s *ProjectService) ListProjects(ctx context.Context, limit, offset int) ([
 	return s.projectRepo.FindAll(ctx, limit, offset)
 }
 
+// FindProjectsByName returns every project whose name matches, ignoring
+// case. Project names are not unique, so callers must handle more than one.
+func (s *ProjectService) FindProjectsByName(ctx context.Context, name string) ([]*domain.Project, error) {
+	projects, err := s.projectRepo.FindByName(ctx, name)
+	if err != nil {
+		return nil, fmt.Errorf("failed to find projects by name: %w", err)
+	}
+	return projects, nil
+}
+
 // ListTeamProjects lists all projects for a team
 func (s *ProjectService) ListTeamProjects(ctx context.Context, team domain.Team) ([]*domain.Project, error) {
 	return s.projectRepo.FindByTeam(ctx, team)

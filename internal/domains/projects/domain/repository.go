@@ -18,6 +18,10 @@ type ProjectRepository interface {
 	// FindByTeam retrieves all projects for a team
 	FindByTeam(ctx context.Context, team Team) ([]*Project, error)
 
+	// FindByName retrieves every project whose name matches, ignoring case.
+	// Names are not unique, so there may be more than one.
+	FindByName(ctx context.Context, name string) ([]*Project, error)
+
 	// FindAll retrieves all projects with pagination
 	FindAll(ctx context.Context, limit, offset int) ([]*Project, int64, error)
 
