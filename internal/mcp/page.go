@@ -101,8 +101,9 @@ func capItems[T any](items []T, maxBytes int) []T {
 	for i, item := range items {
 		b, err := json.Marshal(item)
 		if err != nil {
-			// The SDK would fail to encode this row too; stop before it.
-			return items[:i]
+			// Keep the row so the SDK reports the encoding error. Stopping
+			// before it would return a cursor that resumes here forever.
+			return items[:i+1]
 		}
 		size := len(b)
 		if i > 0 {

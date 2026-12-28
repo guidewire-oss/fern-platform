@@ -13,8 +13,9 @@
   like `/api/v2`. Project-level RBAC is #252; until then nobody should enable the
   flag in a shared environment.
 - **Opaque offset cursors.** `pkg/cursor` is HMAC-signed and needs a secret that
-  nothing configures yet. Every tool call re-checks access, so a forged offset
-  gains nothing. Tools can switch to keyset cursors later without changing the
+  nothing configures yet. An offset only picks a position in results the caller
+  can already query, so forging one gains nothing. #252 must apply project
+  authorization on every call, not just the first page. Tools can switch to keyset cursors later without changing the
   wire format, since the cursor is opaque.
 - **Project names aren't unique** (`project_details.name` has no unique index), so
   name lookup returns all matches and the resolver reports ambiguity.
@@ -57,7 +58,7 @@
     disabled server returns 404.
   - _Requirements: 6.2_
 
-- [x] **8. Docs and end-to-end check**
+- [ ] **8. Docs and end-to-end check**
   - `docs/ARCHITECTURE.md`; run the app with the flag on and off, connect with MCP
     Inspector (or the SDK client) and call `get_server_info`.
   - _Requirements: 6.3_
@@ -73,6 +74,6 @@
     `tools/call get_server_info` succeed over raw JSON-RPC; an unknown tool is a
     -32602 protocol error; extra arguments are rejected as a tool error;
     `GET /mcp` is 405 (stateless).
-- Not done here: MCP Inspector itself (needs `npx @modelcontextprotocol/inspector`).
+- Not done yet, so task 8 stays open: MCP Inspector against the running app (needs `npx @modelcontextprotocol/inspector`).
   `commit` is empty in single-file builds because Go doesn't stamp VCS info for
   them; goreleaser's `-X main.Commit` fills it for releases.

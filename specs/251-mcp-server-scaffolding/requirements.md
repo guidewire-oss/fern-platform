@@ -57,11 +57,13 @@ and project lookup done once, so that every tool behaves the same way.
 #### Acceptance Criteria
 
 1. THE SYSTEM SHALL offer cursor + limit pagination with a default page size of 50
-   and a hard maximum of 200; a larger limit SHALL be clamped to 200.
+   and a hard maximum of 200; a larger limit SHALL be clamped to 200, and
+   a limit of zero or less SHALL use the default.
 2. WHEN a cursor is malformed THE SYSTEM SHALL return an invalid-argument tool error.
 3. THE SYSTEM SHALL cap a page's serialized size; WHEN items are dropped to fit
    THE SYSTEM SHALL set `truncated: true` and return a cursor that resumes at the
-   first dropped item.
+   first dropped item. A page SHALL always keep at least one item, so a single item
+   larger than the cap is returned whole and paging still makes progress.
 4. THE SYSTEM SHALL map domain errors to tool errors with a stable code
    (`not_found`, `invalid_argument`, `forbidden`, `internal`); WHEN an error is not a
    known domain error THE SYSTEM SHALL return `internal` without the underlying

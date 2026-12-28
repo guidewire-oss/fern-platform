@@ -188,8 +188,8 @@ func TestEmbed_UnknownAPIRouteReturns404NotIndex(t *testing.T) {
 	}
 }
 
-// With FERN_MCP_ENABLED unset, /mcp is never mounted. An MCP client must get
-// a 404, not a 200 carrying the SPA's index page.
+// Guards the reserved "/mcp" prefix: newTestRouter doesn't mount /mcp, and an
+// unmounted /mcp must return a 404, not a 200 carrying the SPA's index page.
 func TestEmbed_UnmountedMCPReturns404NotIndex(t *testing.T) {
 	r := newTestRouter(t)
 	for _, method := range []string{http.MethodGet, http.MethodPost} {

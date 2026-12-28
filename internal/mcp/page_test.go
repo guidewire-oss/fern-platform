@@ -3,6 +3,7 @@ package mcp_test
 import (
 	"encoding/base64"
 	"encoding/json"
+	"math"
 	"strings"
 	"testing"
 
@@ -107,6 +108,20 @@ func TestBuildPage_SizeCapTruncatesAndResumes(t *testing.T) {
 	next, err := mcp.ResolvePage(mcp.PageInput{Cursor: page.NextCursor})
 	require.NoError(t, err)
 	assert.Equal(t, len(page.Items), next.Offset)
+}
+
+// An unencodable row must stay in the page so the encoding error surfaces.
+// Dropping it would return a cursor that resumes at the same row forever.
+func TestBuildPage_KeepsUnencodableRow(t *testing.T) {
+	for _, rows := range [][]float64{
+		{math.NaN(), 1, 2},
+		{1, math.NaN(), 2},
+	} {
+		page := mcp.BuildPage(mcp.Window{Limit: 10}, rows)
+
+		_, err := json.Marshal(page)
+		require.Error(t, err, "rows %v", rows)
+	}
 }
 
 func TestBuildPage_KeepsOneOversizedItem(t *testing.T) {

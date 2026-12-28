@@ -881,6 +881,7 @@ var _ = Describe("Manager.Load with env vars", func() {
 	var m *config.Manager
 
 	BeforeEach(func() {
+		_ = os.Unsetenv("FERN_MCP_ENABLED")
 		m = config.NewManager()
 	})
 
