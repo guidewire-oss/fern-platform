@@ -197,6 +197,13 @@ func main() {
 	gqlHandler := graphql.NewHandler(resolver, roleGroupNames)
 	gqlHandler.RegisterRoutes(router, authMiddleware)
 
+	// The same groups, for the project access rule /api/v2 and /mcp share.
+	projectRoleGroups := projectsApp.RoleGroups{
+		Admin:   cfg.Auth.OAuth.AdminGroupName,
+		Manager: cfg.Auth.OAuth.ManagerGroupName,
+		User:    cfg.Auth.OAuth.UserGroupName,
+	}
+
 	queryRepo := testinginfra.NewTestRunQueryRepo(db.DB)
 	// Facet aggregates over millions of suite_runs are expensive
 	// (large GROUP BYs). Cache aggressively — 5 min TTL.
@@ -227,22 +234,20 @@ func main() {
 		// the v1 GraphQL rule. Without it a non-admin could read any
 		// team's runs via /api/v2/test-runs?project=<id>.
 		Scope: v2ProjectScope{
-			projects:  projectService,
-			adminName: cfg.Auth.OAuth.AdminGroupName,
-			mgrName:   cfg.Auth.OAuth.ManagerGroupName,
-			userName:  cfg.Auth.OAuth.UserGroupName,
+			projects:   projectService,
+			roleGroups: projectRoleGroups,
 		},
 	})
 	logger.WithService("fern-platform").Info("v2 API surface mounted at /api/v2")
 
 	// MCP server (#250). Off unless FERN_MCP_ENABLED=true. It sits behind
-	// the same auth middleware as /api/v2; project-level scoping is #252,
-	// so don't enable it on a shared deployment before that lands.
+	// the same auth middleware as /api/v2 and applies the same project
+	// access rule.
 	// Must be mounted before web.Register, whose NoRoute is the catch-all.
 	if mcp.Mount(router, mcp.Options{
 		Enabled: cfg.MCP.Enabled,
 		Info:    mcp.ServerInfo{Name: "fern-platform", Version: Version, Commit: buildCommit()},
-		Deps:    mcp.Deps{Projects: projectService},
+		Deps:    mcp.Deps{Projects: projectService, RoleGroups: projectRoleGroups},
 		Tools:   mcptools.All(),
 		Logger:  logger,
 	}, authMiddleware.RequireAuth()) {
@@ -406,19 +411,14 @@ func ensureDevAdminUser(repo authDomain.UserRepository, logger *logging.Logger) 
 }
 
 // v2ProjectScope implements apiv2.ProjectScoper for the /api/v2 read
-// surface. It mirrors the team-based rule the v1 GraphQL resolvers enforce
-// (see getAccessibleProjectSnapshots / userCanAccessProject): a non-admin
-// may read only projects owned by one of their teams, where a team is any
-// of the caller's groups that is not a role group.
+// surface with the rule in projectsApp.ReadAccess, which /mcp shares.
 //
 // It lives in main.go (not a sibling file) because the fern-platform image
 // is built with `go build cmd/fern-platform/main.go`, a single-file build
 // that ignores other files in package main.
 type v2ProjectScope struct {
-	projects  *projectsApp.ProjectService
-	adminName string
-	mgrName   string
-	userName  string
+	projects   *projectsApp.ProjectService
+	roleGroups projectsApp.RoleGroups
 }
 
 // AccessibleProjects returns the project ids the caller may read.
@@ -429,31 +429,10 @@ func (s v2ProjectScope) AccessibleProjects(c *gin.Context) (map[string]struct{},
 	if !ok || user == nil {
 		return nil, false, fmt.Errorf("no authenticated user")
 	}
-	if user.IsAdmin() {
-		return nil, true, nil
-	}
-
-	teams := make(map[string]bool)
-	for _, g := range user.Groups {
-		name := strings.TrimPrefix(g.GroupName, "/")
-		if name == "" || name == s.adminName || name == s.mgrName || name == s.userName {
-			continue
-		}
-		teams[name] = true
-	}
-
-	// Same 1000-project cap the GraphQL path uses. Acceptable for now;
-	// the shared TODO is to push team filtering into the query.
-	projects, _, err := s.projects.ListProjects(c.Request.Context(), 1000, 0)
+	access := projectsApp.NewReadAccess(user, s.roleGroups)
+	allowed, err := access.ProjectIDs(c.Request.Context(), s.projects)
 	if err != nil {
 		return nil, false, err
 	}
-	allowed := make(map[string]struct{}, len(projects))
-	for _, p := range projects {
-		snap := p.ToSnapshot()
-		if snap.Team != "" && teams[string(snap.Team)] {
-			allowed[string(snap.ProjectID)] = struct{}{}
-		}
-	}
-	return allowed, false, nil
+	return allowed, access.All(), nil
 }

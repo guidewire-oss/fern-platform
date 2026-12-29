@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	authDomain "github.com/guidewire-oss/fern-platform/internal/domains/auth/domain"
 	"github.com/guidewire-oss/fern-platform/internal/mcp"
 	"github.com/guidewire-oss/fern-platform/internal/mcp/tools"
 )
@@ -29,6 +30,11 @@ func startServer(t *testing.T, opts mcp.Options, auth gin.HandlerFunc) *httptest
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 	return srv
+}
+
+// asAdmin stands in for the auth middleware.
+func asAdmin(c *gin.Context) {
+	c.Set("user", &authDomain.User{UserID: "admin", Role: authDomain.RoleAdmin})
 }
 
 func connect(t *testing.T, srv *httptest.Server) *sdk.ClientSession {
@@ -51,6 +57,10 @@ func toolNames(t *testing.T, session *sdk.ClientSession) []string {
 	return names
 }
 
+func readOnlyTool(name string) *sdk.Tool {
+	return &sdk.Tool{Name: name, Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true}}
+}
+
 func resultText(res *sdk.CallToolResult) string {
 	var parts []string
 	for _, c := range res.Content {
@@ -62,7 +72,7 @@ func resultText(res *sdk.CallToolResult) string {
 }
 
 func TestServer_GetServerInfoEndToEnd(t *testing.T) {
-	srv := startServer(t, mcp.Options{Enabled: true, Info: testInfo, Tools: tools.All()}, nil)
+	srv := startServer(t, mcp.Options{Enabled: true, Info: testInfo, Tools: tools.All()}, asAdmin)
 	session := connect(t, srv)
 
 	assert.Equal(t, []string{"get_server_info"}, toolNames(t, session))
@@ -80,8 +90,8 @@ func TestServer_GetServerInfoEndToEnd(t *testing.T) {
 
 func TestServer_ToolErrorsAreMapped(t *testing.T) {
 	failing := func(name string, err error) mcp.Tool {
-		return mcp.Tool{Name: name, Register: func(s *sdk.Server, env *mcp.Env) {
-			mcp.AddTool(s, env, &sdk.Tool{Name: name}, func(context.Context, struct{}) (struct{}, error) {
+		return mcp.Tool{Name: name, Register: func(env *mcp.Env) {
+			mcp.AddTool(env, readOnlyTool(name), func(context.Context, *mcp.Caller, struct{}) (struct{}, error) {
 				return struct{}{}, err
 			})
 		}}
@@ -93,7 +103,7 @@ func TestServer_ToolErrorsAreMapped(t *testing.T) {
 			failing("leaky", errors.New("pq: password authentication failed for user fern")),
 			failing("missing", mcp.NotFound("no run 42")),
 		),
-	}, nil)
+	}, asAdmin)
 	session := connect(t, srv)
 
 	res, err := session.CallTool(context.Background(), &sdk.CallToolParams{Name: "leaky"})
@@ -115,6 +125,24 @@ func TestServer_AuthRunsBeforeMCP(t *testing.T) {
 	require.NoError(t, err)
 	_ = resp.Body.Close()
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+}
+
+func TestServer_RejectsRequestsWithoutAUser(t *testing.T) {
+	passThrough := func(c *gin.Context) { c.Next() }
+	nilUser := func(c *gin.Context) { c.Set("user", (*authDomain.User)(nil)) }
+	for name, auth := range map[string]gin.HandlerFunc{"no auth": nil, "auth set no user": passThrough, "nil user": nilUser} {
+		t.Run(name, func(t *testing.T) {
+			srv := startServer(t, mcp.Options{Enabled: true, Info: testInfo, Tools: tools.All()}, auth)
+			for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodDelete} {
+				req, err := http.NewRequest(method, srv.URL+mcp.Path, strings.NewReader(`{}`))
+				require.NoError(t, err)
+				resp, err := http.DefaultClient.Do(req)
+				require.NoError(t, err)
+				_ = resp.Body.Close()
+				assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, method)
+			}
+		})
+	}
 }
 
 func TestServer_Disabled(t *testing.T) {

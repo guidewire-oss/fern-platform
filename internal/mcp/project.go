@@ -8,42 +8,47 @@ import (
 	projectsDomain "github.com/guidewire-oss/fern-platform/internal/domains/projects/domain"
 )
 
-// ProjectLookup is the slice of the projects service the resolver needs.
+// ProjectLookup is the slice of the projects service that Caller needs.
 // *projects/application.ProjectService satisfies it.
 type ProjectLookup interface {
 	GetProject(ctx context.Context, projectID projectsDomain.ProjectID) (*projectsDomain.Project, error)
 	FindProjectsByName(ctx context.Context, name string) ([]*projectsDomain.Project, error)
+	ListProjects(ctx context.Context, limit, offset int) ([]*projectsDomain.Project, int64, error)
 }
 
 // maxAmbiguousListed bounds how many candidate IDs an ambiguity error names.
 const maxAmbiguousListed = 10
 
-// ResolveProject finds a project from what an assistant passed as "project":
-// an exact project ID first, then a name, ignoring case.
-//
-// Project names are not unique. When several projects share the name, the
-// error lists their IDs so the assistant can retry with one.
-//
-// The resolver does not check access. Callers must apply project-level
-// authorization (#252) to the result, and before the candidate list in an
-// ambiguity error, once that exists.
-func ResolveProject(ctx context.Context, lookup ProjectLookup, ref string) (*projectsDomain.Project, error) {
+// resolveProject is Caller.ResolveProject. canRead is applied to an ID match
+// and to every name match before anything is counted or listed.
+func resolveProject(
+	ctx context.Context,
+	lookup ProjectLookup,
+	canRead func(*projectsDomain.Project) bool,
+	ref string,
+) (*projectsDomain.Project, error) {
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
 		return nil, InvalidArgument("project is required")
 	}
 
 	project, err := lookup.GetProject(ctx, projectsDomain.ProjectID(ref))
-	if err == nil {
+	if err == nil && canRead(project) {
 		return project, nil
 	}
-	if !errors.Is(err, projectsDomain.ErrProjectNotFound) {
+	if err != nil && !errors.Is(err, projectsDomain.ErrProjectNotFound) {
 		return nil, err
 	}
 
-	matches, err := lookup.FindProjectsByName(ctx, ref)
+	named, err := lookup.FindProjectsByName(ctx, ref)
 	if err != nil {
 		return nil, err
+	}
+	var matches []*projectsDomain.Project
+	for _, p := range named {
+		if canRead(p) {
+			matches = append(matches, p)
+		}
 	}
 	switch len(matches) {
 	case 0:

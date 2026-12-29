@@ -535,7 +535,10 @@ func (m *AuthMiddlewareAdapter) handleUnauthenticated(c *gin.Context) {
 }
 
 func (m *AuthMiddlewareAdapter) isAPIRequest(c *gin.Context) bool {
+	// MCP clients can't follow a redirect to a login page, and their GET asks
+	// for text/event-stream, so /mcp is matched by path.
 	return strings.HasPrefix(c.Request.URL.Path, "/api/") ||
+		c.Request.URL.Path == "/mcp" ||
 		strings.Contains(c.GetHeader("Accept"), "application/json") ||
 		strings.Contains(c.GetHeader("Content-Type"), "application/json")
 }

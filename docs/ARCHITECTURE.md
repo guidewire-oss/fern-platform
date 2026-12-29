@@ -274,13 +274,21 @@ reasoning.
   returns 404.
 - **Transport:** streamable HTTP, stateless, JSON responses, built on the official Go SDK
   (`github.com/modelcontextprotocol/go-sdk`). No SSE transport.
-- **Auth:** the same authentication middleware as `/api/v2`, but without its team-based project
-  scoping. Project-level authorization for tools is tracked in #252; don't enable `/mcp` on a
-  shared deployment until that lands.
+- **Authentication:** the same middleware and bearer tokens as `/api/v2`, for users and service
+  accounts. A request without a valid user gets 401, never a redirect to the login page.
+- **Authorization:** `/mcp` and `/api/v2` share one rule, `ReadAccess` in
+  `internal/domains/projects/application`: admins read every project, everyone else reads
+  projects whose team is one of their groups. Each tool receives a `Caller`, its only route to
+  projects, so it can't skip the check. A project the caller can't read is reported as
+  `not_found`. Service accounts belong to no team, so without an admin scope they read no
+  projects.
+- **Audit log:** each tool call logs one `mcp tool call` entry with the user, tool, arguments,
+  outcome, duration and result size. Arguments with secret-looking names are redacted.
 - **Tools** are read-only, one file each in `internal/mcp/tools/`, listed in `tools.All()`.
-  They register through `mcp.AddTool` and share helpers for paging (`cursor`/`limit`, default
-  50, max 200), a response size cap that sets `truncated: true`, error codes (`not_found`,
-  `invalid_argument`, `forbidden`, `internal`), and looking up a project by ID or name.
+  They register through `mcp.AddTool`, which refuses a tool not marked read-only, and share
+  helpers for paging (`cursor`/`limit`, default 50, max 200), a response size cap that sets
+  `truncated: true`, error codes (`not_found`, `invalid_argument`, `forbidden`, `internal`),
+  and looking up a project by ID or name.
 - `get_server_info` returns the version and tool list; use it to check that a client is
   connected.
 
