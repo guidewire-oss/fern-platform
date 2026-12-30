@@ -22,12 +22,12 @@ func ServerInfo() mcp.Tool {
 	const name = "get_server_info"
 	return mcp.Tool{
 		Name: name,
-		Register: func(s *sdk.Server, env *mcp.Env) {
-			mcp.AddTool(s, env, &sdk.Tool{
+		Register: func(env *mcp.Env) {
+			mcp.AddTool(env, &sdk.Tool{
 				Name:        name,
 				Description: "Return the Fern server's name, version and the tools it offers.",
 				Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true},
-			}, func(context.Context, struct{}) (ServerInfoOutput, error) {
+			}, func(context.Context, *mcp.Caller, struct{}) (ServerInfoOutput, error) {
 				return ServerInfoOutput{
 					Name:    env.Info.Name,
 					Version: env.Info.Version,

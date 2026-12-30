@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -19,6 +20,7 @@ type fakeProjects struct {
 	byName    map[string][]*projectsDomain.Project
 	getErr    error
 	findErr   error
+	listErr   error
 	nameCalls int
 }
 
@@ -40,6 +42,23 @@ func (f *fakeProjects) FindProjectsByName(_ context.Context, name string) ([]*pr
 	return f.byName[strings.ToLower(name)], nil
 }
 
+func (f *fakeProjects) ListProjects(context.Context, int, int) ([]*projectsDomain.Project, int64, error) {
+	if f.listErr != nil {
+		return nil, 0, f.listErr
+	}
+	var all []*projectsDomain.Project
+	for _, p := range f.byID {
+		all = append(all, p)
+	}
+	return all, int64(len(all)), nil
+}
+
+func readAll(*projectsDomain.Project) bool { return true }
+
+func readOnly(ids ...string) func(*projectsDomain.Project) bool {
+	return func(p *projectsDomain.Project) bool { return slices.Contains(ids, string(p.ProjectID())) }
+}
+
 func newProject(t *testing.T, id, name string) *projectsDomain.Project {
 	t.Helper()
 	p, err := projectsDomain.NewProject(projectsDomain.ProjectID(id), name, "team")
@@ -59,7 +78,7 @@ func TestResolveProject_ByID(t *testing.T) {
 	p := newProject(t, "proj-1", "Checkout")
 	f := &fakeProjects{byID: map[string]*projectsDomain.Project{"proj-1": p}}
 
-	got, err := mcp.ResolveProject(context.Background(), f, " proj-1 ")
+	got, err := mcp.ResolveProject(context.Background(), f, readAll, " proj-1 ")
 
 	require.NoError(t, err)
 	assert.Same(t, p, got)
@@ -70,7 +89,7 @@ func TestResolveProject_ByName(t *testing.T) {
 	p := newProject(t, "proj-1", "Checkout")
 	f := &fakeProjects{byName: map[string][]*projectsDomain.Project{"checkout": {p}}}
 
-	got, err := mcp.ResolveProject(context.Background(), f, "CheckOut")
+	got, err := mcp.ResolveProject(context.Background(), f, readAll, "CheckOut")
 
 	require.NoError(t, err)
 	assert.Same(t, p, got)
@@ -82,7 +101,7 @@ func TestResolveProject_Ambiguous(t *testing.T) {
 		newProject(t, "proj-b", "checkout"),
 	}}}
 
-	_, err := mcp.ResolveProject(context.Background(), f, "checkout")
+	_, err := mcp.ResolveProject(context.Background(), f, readAll, "checkout")
 
 	te := requireToolError(t, err, mcp.CodeInvalidArgument)
 	assert.Contains(t, te.Message, "2 projects")
@@ -96,7 +115,7 @@ func TestResolveProject_AmbiguousListIsBounded(t *testing.T) {
 	}
 	f := &fakeProjects{byName: map[string][]*projectsDomain.Project{"same": many}}
 
-	_, err := mcp.ResolveProject(context.Background(), f, "same")
+	_, err := mcp.ResolveProject(context.Background(), f, readAll, "same")
 
 	te := requireToolError(t, err, mcp.CodeInvalidArgument)
 	assert.Contains(t, te.Message, "15 projects")
@@ -105,23 +124,55 @@ func TestResolveProject_AmbiguousListIsBounded(t *testing.T) {
 }
 
 func TestResolveProject_NotFound(t *testing.T) {
-	_, err := mcp.ResolveProject(context.Background(), &fakeProjects{}, "ghost")
+	_, err := mcp.ResolveProject(context.Background(), &fakeProjects{}, readAll, "ghost")
 
 	te := requireToolError(t, err, mcp.CodeNotFound)
 	assert.Contains(t, te.Message, `"ghost"`)
 }
 
 func TestResolveProject_Empty(t *testing.T) {
-	_, err := mcp.ResolveProject(context.Background(), &fakeProjects{}, "  ")
+	_, err := mcp.ResolveProject(context.Background(), &fakeProjects{}, readAll, "  ")
 	requireToolError(t, err, mcp.CodeInvalidArgument)
 }
 
 func TestResolveProject_PropagatesServiceErrors(t *testing.T) {
 	boom := errors.New("db down")
 
-	_, err := mcp.ResolveProject(context.Background(), &fakeProjects{getErr: boom}, "x")
+	_, err := mcp.ResolveProject(context.Background(), &fakeProjects{getErr: boom}, readAll, "x")
 	assert.ErrorIs(t, err, boom, "a GetProject failure other than not-found must not fall through to a name search")
 
-	_, err = mcp.ResolveProject(context.Background(), &fakeProjects{findErr: boom}, "x")
+	_, err = mcp.ResolveProject(context.Background(), &fakeProjects{findErr: boom}, readAll, "x")
 	assert.ErrorIs(t, err, boom)
+}
+
+func TestResolveProject_HiddenLooksMissing(t *testing.T) {
+	hidden := newProject(t, "proj-1", "Checkout")
+	f := &fakeProjects{
+		byID:   map[string]*projectsDomain.Project{"proj-1": hidden},
+		byName: map[string][]*projectsDomain.Project{"checkout": {hidden}},
+	}
+
+	for _, ref := range []string{"proj-1", "Checkout"} {
+		_, err := mcp.ResolveProject(context.Background(), f, readOnly(), ref)
+		_, missing := mcp.ResolveProject(context.Background(), &fakeProjects{}, readOnly(), ref)
+		requireToolError(t, err, mcp.CodeNotFound)
+		assert.Equal(t, missing.Error(), err.Error(), "the error must not reveal that the project exists")
+	}
+}
+
+func TestResolveProject_AmbiguityIgnoresHidden(t *testing.T) {
+	f := &fakeProjects{byName: map[string][]*projectsDomain.Project{"checkout": {
+		newProject(t, "proj-a", "Checkout"),
+		newProject(t, "proj-b", "Checkout"),
+		newProject(t, "proj-c", "Checkout"),
+	}}}
+
+	got, err := mcp.ResolveProject(context.Background(), f, readOnly("proj-b"), "checkout")
+	require.NoError(t, err)
+	assert.Equal(t, projectsDomain.ProjectID("proj-b"), got.ProjectID())
+
+	_, err = mcp.ResolveProject(context.Background(), f, readOnly("proj-a", "proj-b"), "checkout")
+	te := requireToolError(t, err, mcp.CodeInvalidArgument)
+	assert.Contains(t, te.Message, "2 projects")
+	assert.NotContains(t, te.Message, "proj-c")
 }
