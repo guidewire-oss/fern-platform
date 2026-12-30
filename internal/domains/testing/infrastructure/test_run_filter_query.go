@@ -33,6 +33,18 @@ func BuildTestRunWhere(f domain.TestRunFilter) ([]string, []any) {
 		clauses = append(clauses, "test_runs.status IN ?")
 		args = append(args, f.Status)
 	}
+	// One condition per outcome, matching TestRun.Outcome.
+	switch f.Outcome {
+	case domain.OutcomePassed:
+		clauses = append(clauses, "(test_runs.status IN ? AND test_runs.failed_tests = 0 AND test_runs.total_tests > 0)")
+		args = append(args, domain.PassedStatuses)
+	case domain.OutcomeFailed:
+		clauses = append(clauses, "(test_runs.status IN ? OR test_runs.failed_tests > 0)")
+		args = append(args, domain.FailedStatuses)
+	case domain.OutcomeRunning:
+		clauses = append(clauses, "(test_runs.status IN ? AND test_runs.failed_tests = 0)")
+		args = append(args, domain.RunningStatuses)
+	}
 	if len(f.Branches) > 0 {
 		clauses = append(clauses, "test_runs.branch IN ?")
 		args = append(args, f.Branches)

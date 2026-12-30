@@ -171,6 +171,7 @@ func filterKeyView(f domain.TestRunFilter) any {
 		ProjectIDs []string              `json:"p"`
 		AllowedIDs []string              `json:"ap"`
 		Status     []string              `json:"s"`
+		Outcome    domain.RunOutcome     `json:"o"`
 		Branches   []string              `json:"b"`
 		Tags       []string              `json:"t"`
 		TagMode    domain.LogicMode      `json:"tm"`
@@ -183,6 +184,7 @@ func filterKeyView(f domain.TestRunFilter) any {
 		ProjectIDs: f.ProjectIDs,
 		AllowedIDs: f.AllowedProjectIDs,
 		Status:     f.Status,
+		Outcome:    f.Outcome,
 		Branches:   f.Branches,
 		Tags:       f.Tags,
 		TagMode:    f.TagMode,

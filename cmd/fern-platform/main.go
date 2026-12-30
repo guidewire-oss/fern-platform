@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
@@ -22,6 +23,8 @@ import (
 	projectsApp "github.com/guidewire-oss/fern-platform/internal/domains/projects/application"
 	testingapp "github.com/guidewire-oss/fern-platform/internal/domains/testing/application"
 	testinginfra "github.com/guidewire-oss/fern-platform/internal/domains/testing/infrastructure"
+	"github.com/guidewire-oss/fern-platform/internal/mcp"
+	mcptools "github.com/guidewire-oss/fern-platform/internal/mcp/tools"
 	"github.com/guidewire-oss/fern-platform/internal/reporter/graphql"
 	"github.com/guidewire-oss/fern-platform/internal/web"
 	"github.com/guidewire-oss/fern-platform/pkg/config"
@@ -31,6 +34,14 @@ import (
 	"github.com/guidewire-oss/fern-platform/pkg/middleware"
 	"github.com/guidewire-oss/fern-platform/pkg/tracing"
 	"gorm.io/gorm"
+)
+
+// Version and Commit are stamped at release time by goreleaser
+// (-X main.Version=... -X main.Commit=...). Plain `go build` leaves the
+// defaults; Commit then falls back to the VCS revision in the build info.
+var (
+	Version = "dev"
+	Commit  = ""
 )
 
 func main() {
@@ -186,6 +197,13 @@ func main() {
 	gqlHandler := graphql.NewHandler(resolver, roleGroupNames)
 	gqlHandler.RegisterRoutes(router, authMiddleware)
 
+	// The same groups, for the project access rule /api/v2 and /mcp share.
+	projectRoleGroups := projectsApp.RoleGroups{
+		Admin:   cfg.Auth.OAuth.AdminGroupName,
+		Manager: cfg.Auth.OAuth.ManagerGroupName,
+		User:    cfg.Auth.OAuth.UserGroupName,
+	}
+
 	queryRepo := testinginfra.NewTestRunQueryRepo(db.DB)
 	// Facet aggregates over millions of suite_runs are expensive
 	// (large GROUP BYs). Cache aggressively — 5 min TTL.
@@ -216,13 +234,29 @@ func main() {
 		// the v1 GraphQL rule. Without it a non-admin could read any
 		// team's runs via /api/v2/test-runs?project=<id>.
 		Scope: v2ProjectScope{
-			projects:  projectService,
-			adminName: cfg.Auth.OAuth.AdminGroupName,
-			mgrName:   cfg.Auth.OAuth.ManagerGroupName,
-			userName:  cfg.Auth.OAuth.UserGroupName,
+			projects:   projectService,
+			roleGroups: projectRoleGroups,
 		},
 	})
 	logger.WithService("fern-platform").Info("v2 API surface mounted at /api/v2")
+
+	// MCP server (#250). Off unless FERN_MCP_ENABLED=true. It sits behind
+	// the same auth middleware as /api/v2 and applies the same project
+	// access rule.
+	// Must be mounted before web.Register, whose NoRoute is the catch-all.
+	if mcp.Mount(router, mcp.Options{
+		Enabled: cfg.MCP.Enabled,
+		Info:    mcp.ServerInfo{Name: "fern-platform", Version: Version, Commit: buildCommit()},
+		Deps: mcp.Deps{
+			Projects:   projectService,
+			Runs:       testingapp.NewRunLookupService(queryRepo, testinginfra.NewRunLookupRepo(db.DB)),
+			RoleGroups: projectRoleGroups,
+		},
+		Tools:  mcptools.All(),
+		Logger: logger,
+	}, authMiddleware.RequireAuth()) {
+		logger.WithService("fern-platform").Info("MCP server mounted at /mcp")
+	}
 
 	// Prometheus text exposition for scrapers. The format is
 	// version 0.0.4; PrometheusContentType matches what scrapers
@@ -300,6 +334,22 @@ func main() {
 	logger.WithService("fern-platform").Info("Server exited")
 }
 
+// buildCommit returns the stamped Commit, or the VCS revision Go records
+// when building from a git checkout, or "" if neither is known.
+func buildCommit() string {
+	if Commit != "" {
+		return Commit
+	}
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range info.Settings {
+			if s.Key == "vcs.revision" {
+				return s.Value
+			}
+		}
+	}
+	return ""
+}
+
 // splitSpace tokenizes a space-separated env var into a slice with
 // empties removed. Used for FERN_CSP_EXTRA_CONNECT_SRC so operators
 // can pass a quoted list in their config without YAML overhead.
@@ -365,19 +415,14 @@ func ensureDevAdminUser(repo authDomain.UserRepository, logger *logging.Logger) 
 }
 
 // v2ProjectScope implements apiv2.ProjectScoper for the /api/v2 read
-// surface. It mirrors the team-based rule the v1 GraphQL resolvers enforce
-// (see getAccessibleProjectSnapshots / userCanAccessProject): a non-admin
-// may read only projects owned by one of their teams, where a team is any
-// of the caller's groups that is not a role group.
+// surface with the rule in projectsApp.ReadAccess, which /mcp shares.
 //
 // It lives in main.go (not a sibling file) because the fern-platform image
 // is built with `go build cmd/fern-platform/main.go`, a single-file build
 // that ignores other files in package main.
 type v2ProjectScope struct {
-	projects  *projectsApp.ProjectService
-	adminName string
-	mgrName   string
-	userName  string
+	projects   *projectsApp.ProjectService
+	roleGroups projectsApp.RoleGroups
 }
 
 // AccessibleProjects returns the project ids the caller may read.
@@ -388,31 +433,10 @@ func (s v2ProjectScope) AccessibleProjects(c *gin.Context) (map[string]struct{},
 	if !ok || user == nil {
 		return nil, false, fmt.Errorf("no authenticated user")
 	}
-	if user.IsAdmin() {
-		return nil, true, nil
-	}
-
-	teams := make(map[string]bool)
-	for _, g := range user.Groups {
-		name := strings.TrimPrefix(g.GroupName, "/")
-		if name == "" || name == s.adminName || name == s.mgrName || name == s.userName {
-			continue
-		}
-		teams[name] = true
-	}
-
-	// Same 1000-project cap the GraphQL path uses. Acceptable for now;
-	// the shared TODO is to push team filtering into the query.
-	projects, _, err := s.projects.ListProjects(c.Request.Context(), 1000, 0)
+	access := projectsApp.NewReadAccess(user, s.roleGroups)
+	allowed, err := access.ProjectIDs(c.Request.Context(), s.projects)
 	if err != nil {
 		return nil, false, err
 	}
-	allowed := make(map[string]struct{}, len(projects))
-	for _, p := range projects {
-		snap := p.ToSnapshot()
-		if snap.Team != "" && teams[string(snap.Team)] {
-			allowed[string(snap.ProjectID)] = struct{}{}
-		}
-	}
-	return allowed, false, nil
+	return allowed, access.All(), nil
 }

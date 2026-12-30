@@ -314,23 +314,23 @@ func sliceArg(a any) []any {
 func decodeCursor(s string) (time.Time, uint, error) {
 	v, err := url.ParseQuery(s)
 	if err != nil {
-		return time.Time{}, 0, fmt.Errorf("malformed cursor: %w", err)
+		return time.Time{}, 0, fmt.Errorf("%w: %w", domain.ErrInvalidCursor, err)
 	}
 	tsStr := v.Get("ts")
 	idStr := v.Get("id")
 	if tsStr == "" || idStr == "" {
-		return time.Time{}, 0, fmt.Errorf("malformed cursor: missing ts/id")
+		return time.Time{}, 0, fmt.Errorf("%w: missing ts/id", domain.ErrInvalidCursor)
 	}
 	tsNs, err := strconv.ParseInt(tsStr, 10, 64)
 	if err != nil {
-		return time.Time{}, 0, fmt.Errorf("malformed cursor ts: %w", err)
+		return time.Time{}, 0, fmt.Errorf("%w: ts: %w", domain.ErrInvalidCursor, err)
 	}
 	id, err := strconv.ParseUint(idStr, 10, 64)
 	if err != nil {
-		return time.Time{}, 0, fmt.Errorf("malformed cursor id: %w", err)
+		return time.Time{}, 0, fmt.Errorf("%w: id: %w", domain.ErrInvalidCursor, err)
 	}
 	if id > math.MaxUint {
-		return time.Time{}, 0, fmt.Errorf("malformed cursor id: out of range")
+		return time.Time{}, 0, fmt.Errorf("%w: id out of range", domain.ErrInvalidCursor)
 	}
 	return time.Unix(0, tsNs).UTC(), uint(id), nil
 }

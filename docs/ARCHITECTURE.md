@@ -27,6 +27,8 @@ fern-platform/
 │   │   │   └── interfaces/      # API adapters
 │   │   ├── auth/                # Authentication domain
 │   │   └── analytics/           # Analytics domain (future)
+│   ├── mcp/                     # MCP server adapter (off unless FERN_MCP_ENABLED)
+│   │   └── tools/               # One file per MCP tool
 │   ├── reporter/                # Legacy structure (being migrated)
 │   │   ├── api/                 # REST API handlers
 │   │   ├── graphql/             # GraphQL schema and resolvers
@@ -125,7 +127,7 @@ HTTP Router (Gin)
     ↓
 Middleware Chain (Auth, Logging, etc.)
     ↓
-Interface Adapters (REST/GraphQL Handlers)
+Interface Adapters (REST/GraphQL Handlers, MCP Tools)
     ↓
 Application Services (Use Cases)
     ↓
@@ -259,6 +261,42 @@ query {
 ```
 
 GraphQL schema is defined in `internal/reporter/graphql/schema.graphql` with resolver implementations in `internal/reporter/graphql/`.
+
+### MCP Server
+
+`/mcp` serves the [Model Context Protocol](https://modelcontextprotocol.io) so AI assistants
+(Claude Code, Cursor, Copilot and others) can query Fern data. It is a third inbound adapter
+next to REST and GraphQL, in `internal/mcp`, and it calls the same application services. It
+never queries the database directly, and Fern makes no LLM calls; the assistant does the
+reasoning.
+
+- **Off by default.** Set `FERN_MCP_ENABLED=true` (config key `mcp.enabled`). When off, `/mcp`
+  returns 404.
+- **Transport:** streamable HTTP, stateless, JSON responses, built on the official Go SDK
+  (`github.com/modelcontextprotocol/go-sdk`). No SSE transport.
+- **Authentication:** the same middleware and bearer tokens as `/api/v2`, for users and service
+  accounts. A request without a valid user gets 401, never a redirect to the login page.
+- **Authorization:** `/mcp` and `/api/v2` share one rule, `ReadAccess` in
+  `internal/domains/projects/application`: admins read every project, everyone else reads
+  projects whose team is one of their groups. Each tool receives a `Caller`, its only route to
+  projects, so it can't skip the check. A project the caller can't read is reported as
+  `not_found`. Service accounts belong to no team, so without an admin scope they read no
+  projects.
+- **Audit log:** each tool call logs one `mcp tool call` entry with the user, tool, arguments,
+  outcome, duration and result size. Arguments with secret-looking names are redacted.
+- **Tools** are read-only, one file each in `internal/mcp/tools/`, listed in `tools.All()`.
+  They register through `mcp.AddTool`, which refuses a tool not marked read-only, and share
+  helpers for paging (`cursor`/`limit`, default 50, max 200), a response size cap that sets
+  `truncated: true`, error codes (`not_found`, `invalid_argument`, `forbidden`, `internal`),
+  and looking up a project by ID or name.
+- `get_server_info` returns the version and tool list; use it to check that a client is
+  connected.
+- `list_projects`, `list_test_runs` and `get_test_run` find projects and runs. They return
+  summaries, never individual tests or error messages.
+- **Run status** in MCP results and filters is the outcome: `passed`, `failed` or `running`.
+  Reporters usually store a passing run as `completed`, so the stored status isn't enough.
+  `TestRun.Outcome` and the `Outcome` filter define it, matching the pass rates in the UI. A
+  run that finished without running any tests is `completed`, not `passed`.
 
 ## Testing Strategy
 

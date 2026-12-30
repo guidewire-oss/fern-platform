@@ -137,3 +137,58 @@ func TestGormProjectRepository_FindByProjectID_NotFound(t *testing.T) {
 		assert.NoError(t, mock.ExpectationsWereMet())
 	})
 }
+func TestGormProjectRepository_FindByName(t *testing.T) {
+	t.Run("matches case-insensitively and returns every project with the name", func(t *testing.T) {
+		db, mock, gormDB := setupMockDB(t)
+		defer db.Close()
+
+		repo := infrastructure.NewGormProjectRepository(gormDB)
+
+		rows := sqlmock.NewRows([]string{"id", "project_id", "name", "team", "is_active"}).
+			AddRow(1, "proj-a", "Checkout", "team-a", true).
+			AddRow(2, "proj-b", "checkout", "team-b", true)
+		mock.ExpectQuery(`SELECT \* FROM "project_details" WHERE LOWER\(name\) = LOWER\(\$1\) AND "project_details"."deleted_at" IS NULL ORDER BY project_id`).
+			WithArgs("CHECKOUT").
+			WillReturnRows(rows)
+
+		projects, err := repo.FindByName(context.Background(), "CHECKOUT")
+
+		require.NoError(t, err)
+		require.Len(t, projects, 2)
+		assert.Equal(t, domain.ProjectID("proj-a"), projects[0].ProjectID())
+		assert.Equal(t, domain.ProjectID("proj-b"), projects[1].ProjectID())
+		assert.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("returns an empty list when nothing matches", func(t *testing.T) {
+		db, mock, gormDB := setupMockDB(t)
+		defer db.Close()
+
+		repo := infrastructure.NewGormProjectRepository(gormDB)
+		mock.ExpectQuery(`SELECT \* FROM "project_details"`).
+			WithArgs("nope").
+			WillReturnRows(sqlmock.NewRows([]string{"id", "project_id", "name"}))
+
+		projects, err := repo.FindByName(context.Background(), "nope")
+
+		require.NoError(t, err)
+		assert.Empty(t, projects)
+		assert.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("wraps database errors", func(t *testing.T) {
+		db, mock, gormDB := setupMockDB(t)
+		defer db.Close()
+
+		repo := infrastructure.NewGormProjectRepository(gormDB)
+		mock.ExpectQuery(`SELECT \* FROM "project_details"`).
+			WithArgs("x").
+			WillReturnError(assert.AnError)
+
+		projects, err := repo.FindByName(context.Background(), "x")
+
+		assert.Nil(t, projects)
+		assert.ErrorIs(t, err, assert.AnError)
+		assert.Contains(t, err.Error(), "failed to find projects by name")
+	})
+}

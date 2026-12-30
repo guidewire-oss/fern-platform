@@ -71,6 +71,9 @@ func (r *jiraHandlerTestProjectRepo) FindByProjectID(ctx context.Context, id pro
 	}
 	return p, nil
 }
+func (r *jiraHandlerTestProjectRepo) FindByName(ctx context.Context, name string) ([]*projectsDomain.Project, error) {
+	return nil, nil
+}
 func (r *jiraHandlerTestProjectRepo) FindByTeam(ctx context.Context, team projectsDomain.Team) ([]*projectsDomain.Project, error) {
 	return nil, nil
 }

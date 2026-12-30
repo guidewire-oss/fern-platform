@@ -160,6 +160,9 @@ func (a *anyProjectRepo) FindByProjectID(ctx context.Context, id projectsDomain.
 	}
 	return p, nil
 }
+func (a *anyProjectRepo) FindByName(ctx context.Context, name string) ([]*projectsDomain.Project, error) {
+	return nil, nil
+}
 func (a *anyProjectRepo) FindByTeam(ctx context.Context, team projectsDomain.Team) ([]*projectsDomain.Project, error) {
 	return nil, nil
 }
