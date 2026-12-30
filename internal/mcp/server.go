@@ -21,8 +21,8 @@ import (
 // Path is where the MCP endpoint is mounted.
 const Path = "/mcp"
 
-const instructions = "Read-only access to Fern test results. Call get_server_info to see " +
-	"which tools this server offers. List results are paged; " +
+const instructions = "Read-only access to Fern test results. Start with list_projects " +
+	"to find a project, then list_test_runs to find its runs. List results are paged; " +
 	"pass next_cursor back as cursor to continue. An error starting with not_found, " +
 	"invalid_argument or forbidden describes a problem with the request."
 
@@ -54,6 +54,7 @@ func NewServer(opts Options) *sdk.Server {
 		ToolNames:  tools.Names(),
 		server:     s,
 		projects:   opts.Deps.Projects,
+		runs:       opts.Deps.Runs,
 		roleGroups: opts.Deps.RoleGroups,
 	}
 	if opts.Logger != nil {

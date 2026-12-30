@@ -10,5 +10,5 @@ import (
 
 func TestAll_RegistersEveryTool(t *testing.T) {
 	// tools.All panics on a duplicate name, so building it is the check.
-	assert.Equal(t, []string{"get_server_info"}, tools.All().Names())
+	assert.Equal(t, []string{"get_server_info", "list_projects", "list_test_runs", "get_test_run"}, tools.All().Names())
 }

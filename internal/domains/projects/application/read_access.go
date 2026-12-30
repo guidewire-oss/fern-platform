@@ -71,21 +71,34 @@ type ProjectLister interface {
 	ListProjects(ctx context.Context, limit, offset int) ([]*domain.Project, int64, error)
 }
 
+// Projects returns the readable projects, in no particular order.
+func (a ReadAccess) Projects(ctx context.Context, lister ProjectLister) ([]*domain.Project, error) {
+	projects, _, err := lister.ListProjects(ctx, maxAccessibleProjects, 0)
+	if err != nil {
+		return nil, err
+	}
+	var readable []*domain.Project
+	for _, p := range projects {
+		if a.CanRead(p) {
+			readable = append(readable, p)
+		}
+	}
+	return readable, nil
+}
+
 // ProjectIDs returns the IDs of the readable projects. When All is true the
 // set is nil: callers must check All first rather than read nil as "none".
 func (a ReadAccess) ProjectIDs(ctx context.Context, lister ProjectLister) (map[string]struct{}, error) {
 	if a.all {
 		return nil, nil
 	}
-	projects, _, err := lister.ListProjects(ctx, maxAccessibleProjects, 0)
+	projects, err := a.Projects(ctx, lister)
 	if err != nil {
 		return nil, err
 	}
-	allowed := make(map[string]struct{})
+	allowed := make(map[string]struct{}, len(projects))
 	for _, p := range projects {
-		if a.CanRead(p) {
-			allowed[string(p.ProjectID())] = struct{}{}
-		}
+		allowed[string(p.ProjectID())] = struct{}{}
 	}
 	return allowed, nil
 }

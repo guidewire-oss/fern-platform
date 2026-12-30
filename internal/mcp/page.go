@@ -17,6 +17,7 @@ const (
 	MaxResponseBytes = 64 * 1024
 
 	cursorPrefix = "o1:"
+	keysetPrefix = "k1:"
 )
 
 // PageInput is embedded in a tool's input struct to give it the standard
@@ -115,6 +116,46 @@ func capItems[T any](items []T, maxBytes int) []T {
 		total += size
 	}
 	return items
+}
+
+// CapItems cuts items to what fits the response size cap, for a tool that
+// returns a list without paging. truncated reports whether any were dropped.
+func CapItems[T any](items []T) (kept []T, truncated bool) {
+	kept = capItems(items, MaxResponseBytes)
+	return kept, len(kept) < len(items)
+}
+
+// ResolveKeyset is ResolvePage for a service that pages by its own cursor
+// rather than by offset. after is that cursor, empty for the first page.
+func ResolveKeyset(in PageInput) (after string, limit int, err error) {
+	if in.Cursor != "" {
+		raw, err := base64.RawURLEncoding.DecodeString(in.Cursor)
+		if err != nil {
+			return "", 0, InvalidArgument("invalid cursor")
+		}
+		s, ok := strings.CutPrefix(string(raw), keysetPrefix)
+		if !ok || s == "" {
+			return "", 0, InvalidArgument("invalid cursor")
+		}
+		after = s
+	}
+	w, err := ResolvePage(PageInput{Limit: in.Limit})
+	return after, w.Limit, err
+}
+
+// BuildKeysetPage applies the response size cap to one page from a service
+// that pages by cursor. cursors[i] is the service's cursor for items[i], and
+// hasMore says whether the service has items after the last one.
+func BuildKeysetPage[T any](items []T, cursors []string, hasMore bool) Page[T] {
+	kept, truncated := CapItems(items)
+	page := Page[T]{Items: kept, Truncated: truncated}
+	if page.Items == nil {
+		page.Items = []T{}
+	}
+	if (truncated || hasMore) && len(kept) > 0 {
+		page.NextCursor = base64.RawURLEncoding.EncodeToString([]byte(keysetPrefix + cursors[len(kept)-1]))
+	}
+	return page
 }
 
 func encodeCursor(offset int) string {

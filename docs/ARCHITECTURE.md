@@ -291,6 +291,12 @@ reasoning.
   and looking up a project by ID or name.
 - `get_server_info` returns the version and tool list; use it to check that a client is
   connected.
+- `list_projects`, `list_test_runs` and `get_test_run` find projects and runs. They return
+  summaries, never individual tests or error messages.
+- **Run status** in MCP results and filters is the outcome: `passed`, `failed` or `running`.
+  Reporters usually store a passing run as `completed`, so the stored status isn't enough.
+  `TestRun.Outcome` and the `Outcome` filter define it, matching the pass rates in the UI. A
+  run that finished without running any tests is `completed`, not `passed`.
 
 ## Testing Strategy
 

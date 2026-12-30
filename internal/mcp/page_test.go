@@ -134,3 +134,41 @@ func TestBuildPage_KeepsOneOversizedItem(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, next.Offset)
 }
+
+func TestKeysetPage_RoundTrip(t *testing.T) {
+	page := mcp.BuildKeysetPage([]string{"a", "b"}, []string{"c1", "c2"}, true)
+	assert.Equal(t, []string{"a", "b"}, page.Items)
+	assert.False(t, page.Truncated)
+
+	after, limit, err := mcp.ResolveKeyset(mcp.PageInput{Cursor: page.NextCursor, Limit: 7})
+	require.NoError(t, err)
+	assert.Equal(t, "c2", after)
+	assert.Equal(t, 7, limit)
+}
+
+func TestKeysetPage_LastPageHasNoCursor(t *testing.T) {
+	assert.Empty(t, mcp.BuildKeysetPage([]string{"a"}, []string{"c1"}, false).NextCursor)
+
+	empty := mcp.BuildKeysetPage[string](nil, nil, false)
+	assert.NotNil(t, empty.Items)
+	assert.Empty(t, empty.NextCursor)
+}
+
+func TestKeysetPage_SizeCapResumesAtFirstDropped(t *testing.T) {
+	big := strings.Repeat("x", mcp.MaxResponseBytes/2)
+	page := mcp.BuildKeysetPage([]string{big, big, big}, []string{"c1", "c2", "c3"}, false)
+	assert.True(t, page.Truncated)
+	require.Len(t, page.Items, 1)
+
+	after, _, err := mcp.ResolveKeyset(mcp.PageInput{Cursor: page.NextCursor})
+	require.NoError(t, err)
+	assert.Equal(t, "c1", after)
+}
+
+func TestResolveKeyset_RejectsOtherCursors(t *testing.T) {
+	offsetCursor := mcp.BuildPage(mcp.Window{Limit: 1}, []int{1, 2}).NextCursor
+	for _, cursor := range []string{"!!", "bm9wZQ", offsetCursor} {
+		_, _, err := mcp.ResolveKeyset(mcp.PageInput{Cursor: cursor})
+		requireToolError(t, err, mcp.CodeInvalidArgument)
+	}
+}

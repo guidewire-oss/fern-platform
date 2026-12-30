@@ -67,6 +67,8 @@ func MapError(err error) (mapped *ToolError, internal bool) {
 		return NotFound("project not found"), false
 	case errors.Is(err, testingDomain.ErrNotFound):
 		return NotFound("resource not found"), false
+	case errors.Is(err, testingDomain.ErrInvalidCursor):
+		return InvalidArgument("invalid cursor"), false
 	case errors.Is(err, ErrForbidden):
 		return &ToolError{Code: CodeForbidden, Message: ErrForbidden.Error()}, false
 	}

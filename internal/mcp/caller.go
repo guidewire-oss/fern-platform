@@ -59,11 +59,12 @@ func requireIdentity(next http.Handler) http.Handler {
 var errNoIdentity = errors.New("tool called without an identified user")
 
 // Caller is the user behind one tool call. It is a tool's only route to
-// projects, so a tool can't return one the user may not read.
+// projects and their runs, so a tool can't return what the user may not read.
 type Caller struct {
 	identity
 	access   projectsApp.ReadAccess
 	projects ProjectLookup
+	runs     RunLookup
 }
 
 func newCaller(ctx context.Context, env *Env) (*Caller, error) {
@@ -75,11 +76,17 @@ func newCaller(ctx context.Context, env *Env) (*Caller, error) {
 		identity: id,
 		access:   projectsApp.NewReadAccess(id.user, env.roleGroups),
 		projects: env.projects,
+		runs:     env.runs,
 	}, nil
 }
 
 // UserID returns the caller's user ID.
 func (c *Caller) UserID() string { return c.user.UserID }
+
+// ReadableProjects returns the projects the caller may read, unsorted.
+func (c *Caller) ReadableProjects(ctx context.Context) ([]*projectsDomain.Project, error) {
+	return c.access.Projects(ctx, c.projects)
+}
 
 // ReadableProjectIDs returns the IDs of the projects the caller may read.
 // all is true for admins: ids is then nil and no filter is needed. Tools that

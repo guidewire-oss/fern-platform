@@ -8,5 +8,8 @@ import "github.com/guidewire-oss/fern-platform/internal/mcp"
 func All() *mcp.Registry {
 	return mcp.NewRegistry(
 		ServerInfo(),
+		ListProjects(),
+		ListTestRuns(),
+		GetTestRun(),
 	)
 }

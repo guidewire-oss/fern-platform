@@ -51,7 +51,10 @@ type TestRunFilter struct {
 	// facet. Empty means unrestricted (admins, or auth disabled).
 	AllowedProjectIDs []string
 
-	Status     []string
+	Status []string
+	// Outcome filters by how the run ended rather than by stored status.
+	// See TestRun.Outcome. Empty means no constraint.
+	Outcome    RunOutcome
 	Branches   []string
 	Tags       []string
 	TagMode    LogicMode
@@ -104,6 +107,11 @@ func (f *TestRunFilter) Validate() error {
 			return fmt.Errorf("durationMs: lte (%d) is less than gte (%d)", *r.Lte, *r.Gte)
 		}
 	}
+	switch f.Outcome {
+	case "", OutcomePassed, OutcomeFailed, OutcomeRunning:
+	default:
+		return fmt.Errorf("outcome: %q is not passed, failed or running", f.Outcome)
+	}
 	if len(f.Tags) > 0 {
 		switch f.TagMode {
 		case "":
@@ -124,7 +132,7 @@ func (f *TestRunFilter) Validate() error {
 // Heuristic: any of project, branch, status, tag, commit, author, or
 // search is "narrow" enough; date-only or duration-only is "broad".
 func (f *TestRunFilter) IsNarrow() bool {
-	if len(f.ProjectIDs) > 0 || len(f.Branches) > 0 || len(f.Status) > 0 ||
+	if len(f.ProjectIDs) > 0 || len(f.Branches) > 0 || len(f.Status) > 0 || f.Outcome != "" ||
 		len(f.Tags) > 0 || len(f.Authors) > 0 {
 		return true
 	}

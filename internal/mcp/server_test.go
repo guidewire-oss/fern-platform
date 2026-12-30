@@ -72,7 +72,7 @@ func resultText(res *sdk.CallToolResult) string {
 }
 
 func TestServer_GetServerInfoEndToEnd(t *testing.T) {
-	srv := startServer(t, mcp.Options{Enabled: true, Info: testInfo, Tools: tools.All()}, asAdmin)
+	srv := startServer(t, mcp.Options{Enabled: true, Info: testInfo, Tools: mcp.NewRegistry(tools.ServerInfo())}, asAdmin)
 	session := connect(t, srv)
 
 	assert.Equal(t, []string{"get_server_info"}, toolNames(t, session))

@@ -247,9 +247,13 @@ func main() {
 	if mcp.Mount(router, mcp.Options{
 		Enabled: cfg.MCP.Enabled,
 		Info:    mcp.ServerInfo{Name: "fern-platform", Version: Version, Commit: buildCommit()},
-		Deps:    mcp.Deps{Projects: projectService, RoleGroups: projectRoleGroups},
-		Tools:   mcptools.All(),
-		Logger:  logger,
+		Deps: mcp.Deps{
+			Projects:   projectService,
+			Runs:       testingapp.NewRunLookupService(queryRepo, testinginfra.NewRunLookupRepo(db.DB)),
+			RoleGroups: projectRoleGroups,
+		},
+		Tools:  mcptools.All(),
+		Logger: logger,
 	}, authMiddleware.RequireAuth()) {
 		logger.WithService("fern-platform").Info("MCP server mounted at /mcp")
 	}

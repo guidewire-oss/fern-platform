@@ -29,12 +29,13 @@ type ServerInfo struct {
 // the database directly; it goes through these, as REST and GraphQL do.
 type Deps struct {
 	Projects ProjectLookup
+	Runs     RunLookup
 	// RoleGroups are the configured role groups, which don't count as teams.
 	RoleGroups projectsApp.RoleGroups
 }
 
-// Env is what a tool's Register function receives. It has no project lookup:
-// tools reach projects through the Caller, which checks access.
+// Env is what a tool's Register function receives. It has no lookups: tools
+// reach projects and runs through the Caller, which checks access.
 type Env struct {
 	Info ServerInfo
 	// ToolNames lists every registered tool, in registration order.
@@ -42,6 +43,7 @@ type Env struct {
 
 	server      *sdk.Server
 	projects    ProjectLookup
+	runs        RunLookup
 	roleGroups  projectsApp.RoleGroups
 	logInternal func(tool string, err error)
 }
@@ -87,7 +89,7 @@ func (r *Registry) registerAll(env *Env) {
 }
 
 // AddTool adds a typed tool to the server. The handler gets the Caller, which
-// is its only access to projects, and returns its output or an error. The
+// is its only access to Fern data, and returns its output or an error. The
 // error goes through MapError, so the client sees a stable code and internal
 // details are logged instead of returned.
 //
