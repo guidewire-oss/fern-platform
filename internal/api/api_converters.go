@@ -187,10 +187,12 @@ func ConvertSpecRuns(reqSpecRuns []SpecRun) []*testingDomain.SpecRun {
 			endTime = &reqSpec.EndTime
 		}
 
+		status := normalizeSpecStatus(reqSpec.Status)
+
 		// Determine error/failure message based on status
 		var errorMessage, failureMessage string
-		if reqSpec.Status == "failed" || reqSpec.Status == "error" {
-			if reqSpec.Status == "error" {
+		if status == "failed" || status == "error" {
+			if status == "error" {
 				errorMessage = reqSpec.Message
 			} else {
 				failureMessage = reqSpec.Message
@@ -206,7 +208,7 @@ func ConvertSpecRuns(reqSpecRuns []SpecRun) []*testingDomain.SpecRun {
 			SuiteRunID:     uint(reqSpec.SuiteID),
 			Name:           reqSpec.SpecDescription,
 			ClassName:      "", // Set based on your requirements
-			Status:         reqSpec.Status,
+			Status:         status,
 			StartTime:      reqSpec.StartTime,
 			EndTime:        endTime,
 			Duration:       duration,
@@ -226,11 +228,24 @@ func ConvertSpecRuns(reqSpecRuns []SpecRun) []*testingDomain.SpecRun {
 
 // Calculation and status helper methods (package-level functions)
 
+// normalizeSpecStatus maps the Ginkgo failure states other than "failed"
+// (types.SpecStateFailureStates) onto "failed". The Ginkgo client reports them
+// verbatim. Any other status is returned unchanged.
+func normalizeSpecStatus(status string) string {
+	switch status {
+	case "panicked", "timedout", "interrupted", "aborted":
+		return "failed"
+	default:
+		return status
+	}
+}
+
 // CalculateOverallStatus calculates the overall test run status from suite runs
 func CalculateOverallStatus(suiteRuns []SuiteRun) string {
 	for _, suite := range suiteRuns {
 		for _, spec := range suite.SpecRuns {
-			if spec.Status == "failed" {
+			switch normalizeSpecStatus(spec.Status) {
+			case "failed", "fail", "error":
 				return "failed"
 			}
 		}

@@ -49,6 +49,29 @@ var _ = Describe("API Converter Functions", func() {
 		})
 	})
 
+	DescribeTable("Ginkgo failure states are recorded as failures",
+		func(status string) {
+			suites := []SuiteRun{{SuiteName: "s1", SpecRuns: []SpecRun{
+				{SpecDescription: "ok", Status: "passed"},
+				{SpecDescription: "broken", Status: status, Message: "boom"},
+			}}}
+
+			Expect(CalculateOverallStatus(suites)).To(Equal("failed"))
+
+			domain := ConvertApiSuiteRunsToDomain(suites)
+			Expect(domain[0].Status).To(Equal("failed"))
+			Expect(domain[0].PassedTests).To(Equal(1))
+			Expect(domain[0].FailedTests).To(Equal(1))
+			Expect(domain[0].SpecRuns[1].Status).To(Equal("failed"))
+			Expect(domain[0].SpecRuns[1].FailureMessage).To(Equal("boom"))
+		},
+		Entry("failed", "failed"),
+		Entry("panicked", "panicked"),
+		Entry("timed out", "timedout"),
+		Entry("interrupted", "interrupted"),
+		Entry("aborted", "aborted"),
+	)
+
 	Describe("calculateTestCounts", func() {
 		It("counts status synonyms correctly", func() {
 			specs := []*testingDomain.SpecRun{
@@ -176,6 +199,13 @@ var _ = Describe("API Converter Functions", func() {
 				{SuiteName: "s2", SpecRuns: []SpecRun{{SpecDescription: "b", Status: "failed"}}},
 			}
 			Expect(CalculateOverallStatus(suites)).To(Equal("failed"))
+		})
+
+		It("returns failed for the failure synonyms counted by CalculateTestCounts", func() {
+			for _, status := range []string{"fail", "error"} {
+				suites := []SuiteRun{{SuiteName: "s1", SpecRuns: []SpecRun{{SpecDescription: "a", Status: status}}}}
+				Expect(CalculateOverallStatus(suites)).To(Equal("failed"), status)
+			}
 		})
 
 		It("returns passed if no failed specs", func() {
